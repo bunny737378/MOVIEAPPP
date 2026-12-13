@@ -3,27 +3,19 @@ package com.xtsream.app.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lagradost.cloudstream3.MainPageData
-import com.lagradost.cloudstream3.MainPageRequest
-import com.lagradost.cloudstream3.network.CloudflareVerifier
-import com.xtsream.app.data.HomeSection
-import com.xtsream.app.data.MediaCardItem
-import com.xtsream.app.data.toMediaCardItem
-import com.xtsream.app.engine.ExtensionController
-import com.xtsream.app.engine.ProviderEntry
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.HomeSection
+import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.ProviderInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 data class HomeUiState(
@@ -50,21 +42,21 @@ class HomeViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
-            ExtensionController.activeProvider.collect { entry ->
-                if (entry == null) {
+            ProviderController.activeProvider.collect { info ->
+                if (info == null) {
                     requestCounter.incrementAndGet()
                     loadJob?.cancel()
                     loadedProviderKey = null
                     _uiState.value = HomeUiState()
-                } else if (entry.key != loadedProviderKey) {
-                    loadHomePage(entry, isRefresh = false)
-                } else if (_uiState.value.providerDisplayName != entry.shortDisplayName) {
-                    _uiState.update { it.copy(providerDisplayName = entry.shortDisplayName) }
+                } else if (info.key != loadedProviderKey) {
+                    loadHomePage(info, isRefresh = false)
+                } else if (_uiState.value.providerDisplayName != info.shortDisplayName) {
+                    _uiState.update { it.copy(providerDisplayName = info.shortDisplayName) }
                 }
             }
         }
         viewModelScope.launch {
-            CloudflareVerifier.verificationCompleteCounter.drop(1).collect {
+            ProviderController.cloudflareVerificationCounter.drop(1).collect {
                 if (_uiState.value.sections.isEmpty() && !_uiState.value.isLoading) {
                     retry()
                 }
@@ -73,25 +65,24 @@ class HomeViewModel : ViewModel() {
     }
 
     fun refresh() {
-        val entry = ExtensionController.activeProvider.value ?: return
-        loadHomePage(entry, isRefresh = true)
+        val info = ProviderController.activeProvider.value ?: return
+        loadHomePage(info, isRefresh = true)
     }
 
     fun retry() {
-        val entry = ExtensionController.activeProvider.value ?: return
-        loadHomePage(entry, isRefresh = false)
+        val info = ProviderController.activeProvider.value ?: return
+        loadHomePage(info, isRefresh = false)
     }
 
-    private fun loadHomePage(entry: ProviderEntry, isRefresh: Boolean) {
-        val api = entry.api
+    private fun loadHomePage(info: ProviderInfo, isRefresh: Boolean) {
         val myRequestId = requestCounter.incrementAndGet()
         loadJob?.cancel()
-        loadedProviderKey = entry.key
+        loadedProviderKey = info.key
 
         _uiState.update {
             it.copy(
-                providerKey = entry.key,
-                providerDisplayName = entry.shortDisplayName,
+                providerKey = info.key,
+                providerDisplayName = info.shortDisplayName,
                 isLoading = !isRefresh,
                 isRefreshing = isRefresh,
                 errorMessage = null,
@@ -102,115 +93,38 @@ class HomeViewModel : ViewModel() {
 
         loadJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                if (!api.hasMainPage) {
+                val finalResult = ProviderController.loadHomePageBatched(info.key) { batch ->
                     if (requestCounter.get() == myRequestId) {
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                isRefreshing = false,
-                                errorMessage = "${entry.shortDisplayName} does not expose a home feed. Try searching instead."
-                            )
-                        }
-                    }
-                    return@launch
-                }
-
-                val pages: List<MainPageData> = api.mainPage.ifEmpty {
-                    listOf(MainPageData(name = "Featured", data = "", horizontalImages = false))
-                }
-
-                val fetchedSections = mutableListOf<HomeSection>()
-                var lastError: String? = null
-
-                val batches = pages.chunked(3)
-                for (batch in batches) {
-                    if (requestCounter.get() != myRequestId) return@launch
-                    val batchResults = coroutineScope {
-                        batch.map { pageData ->
-                            async {
-                                try {
-                                    val req = MainPageRequest(
-                                        name = pageData.name,
-                                        data = pageData.data,
-                                        horizontalImages = pageData.horizontalImages
-                                    )
-                                    val response = withTimeoutOrNull(45_000L) {
-                                        api.getMainPage(1, req)
-                                    }
-                                    if (response != null) {
-                                        response.items.mapNotNull { homeList ->
-                                            val items = homeList.list.map {
-                                                it.toMediaCardItem(
-                                                    isHorizontal = homeList.isHorizontalImages || pageData.horizontalImages,
-                                                    apiKey = entry.key
-                                                )
-                                            }.distinctBy { it.url }
-                                            if (items.isEmpty()) null else HomeSection(
-                                                id = "${entry.key}_${pageData.name}_${homeList.name}",
-                                                title = homeList.name.ifBlank { pageData.name.ifBlank { "Featured" } },
-                                                items = items,
-                                                isHorizontal = homeList.isHorizontalImages || pageData.horizontalImages,
-                                                mainPageData = pageData,
-                                                hasNext = response.hasNext
-                                            )
-                                        }
-                                    } else {
-                                        emptyList()
-                                    }
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (t: Throwable) {
-                                    Log.w(TAG, "Page load failed for ${entry.displayName}/${pageData.name}", t)
-                                    lastError = formatFriendlyError(t, entry.shortDisplayName)
-                                    emptyList()
-                                }
-                            }
-                        }.awaitAll().flatten()
-                    }
-
-                    if (requestCounter.get() != myRequestId) return@launch
-
-                    if (batchResults.isNotEmpty()) {
-                        fetchedSections.addAll(batchResults)
-                        val deduped = fetchedSections.distinctBy { it.title }
-                        val featured = deduped.firstOrNull()?.items?.take(7).orEmpty()
-                        _uiState.update {
-                            it.copy(
-                                isLoading = false,
-                                featuredItems = featured,
-                                sections = deduped,
+                                featuredItems = batch.featuredItems,
+                                sections = batch.sections,
                                 errorMessage = null
                             )
                         }
                     }
                 }
-
                 if (requestCounter.get() != myRequestId) return@launch
-
-                val finalSections = fetchedSections.distinctBy { it.title }
-                val finalFeatured = finalSections.firstOrNull()?.items?.take(7).orEmpty()
-
                 _uiState.update {
                     it.copy(
                         isLoading = false,
                         isRefreshing = false,
-                        featuredItems = finalFeatured,
-                        sections = finalSections,
-                        errorMessage = if (finalSections.isEmpty()) {
-                            lastError ?: "No titles returned by ${entry.shortDisplayName}. Tap Retry or switch providers."
-                        } else null
+                        featuredItems = finalResult.featuredItems,
+                        sections = finalResult.sections,
+                        errorMessage = finalResult.errorMessage
                     )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.e(TAG, "Home load error for ${entry.displayName}", t)
+                Log.e(TAG, "Home load error for ${info.displayName}", t)
                 if (requestCounter.get() == myRequestId) {
                     _uiState.update {
                         it.copy(
                             isLoading = false,
                             isRefreshing = false,
-                            errorMessage = formatFriendlyError(t, entry.shortDisplayName)
+                            errorMessage = ProviderController.formatFriendlyError(t, info.shortDisplayName)
                         )
                     }
                 }

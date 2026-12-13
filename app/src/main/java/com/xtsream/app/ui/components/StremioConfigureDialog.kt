@@ -32,8 +32,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.xtsream.app.stremio.StremioClient
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.provider.controller.ProviderController
 
 /**
  * In-app Stremio Addon Configurator WebView:
@@ -67,7 +67,7 @@ fun StremioConfigureDialog(
 
         if (!isInstallTarget) return false
 
-        val normalized = StremioClient.normalizeManifestUrl(rawUrl) ?: return false
+        val normalized = ProviderController.normalizeStremioManifestUrl(rawUrl) ?: return false
         captured = true
         onManifestCaptured(normalized)
         return true
@@ -125,7 +125,7 @@ fun StremioConfigureDialog(
                     onClick = {
                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                         val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim().orEmpty()
-                        val normalized = if (clip.isNotBlank()) StremioClient.normalizeManifestUrl(clip) else null
+                        val normalized = if (clip.isNotBlank()) ProviderController.normalizeStremioManifestUrl(clip) else null
                         if (normalized != null && (clip.contains("manifest", true) || clip.startsWith("stremio://", true) || clip.startsWith("http", true))) {
                             captured = true
                             onManifestCaptured(normalized)

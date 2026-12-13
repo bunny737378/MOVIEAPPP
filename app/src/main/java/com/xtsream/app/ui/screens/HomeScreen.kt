@@ -42,46 +42,52 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import com.xtsream.app.data.HomeSection
-import com.xtsream.app.data.MediaCardItem
 import com.xtsream.app.data.WatchlistStore
-import com.xtsream.app.engine.ExtensionController
-import com.xtsream.app.engine.ProviderEntry
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.EmptyNoProvidersView
 import com.xtsream.app.ui.components.ErrorStateView
+import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.M3ContainedLoadingIndicator
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.components.ProviderPickerSheet
 import com.xtsream.app.ui.components.buildCoilRequest
+import com.xtsream.app.ui.components.glassBlurSource
+import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.HomeViewModel
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.HomeSection
+import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.ProviderInfo
 import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     homeViewModel: HomeViewModel,
+    blurRadiusDp: Float = 18f,
     barsVisible: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit = {},
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onSeeAllSection: (HomeSection) -> Unit,
     onOpenProviders: () -> Unit,
-    onSearchActiveProvider: (ProviderEntry) -> Unit
+    onSearchActiveProvider: (ProviderInfo) -> Unit
 ) {
     val state by homeViewModel.uiState.collectAsState()
-    val loadedProviders by ExtensionController.loadedProviders.collectAsState()
-    val activeProvider by ExtensionController.activeProvider.collectAsState()
-    val isBooting by ExtensionController.isBooting.collectAsState()
+    val loadedProviders by ProviderController.loadedProviders.collectAsState()
+    val activeProvider by ProviderController.activeProvider.collectAsState()
+    val isBooting by ProviderController.isBooting.collectAsState()
     val watchlist by WatchlistStore.watchlist.collectAsState()
+    val topBarGlassState = rememberGlassBlurState()
 
     var showProviderPicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -155,25 +161,30 @@ fun HomeScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        when {
-            isBooting -> {
-                M3LoadingView()
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .glassBlurSource(topBarGlassState)
+        ) {
+            when {
+                isBooting -> {
+                    M3LoadingView()
+                }
 
-            loadedProviders.isEmpty() -> {
-                EmptyNoProvidersView(onOpenProviders = onOpenProviders)
-            }
+                loadedProviders.isEmpty() -> {
+                    EmptyNoProvidersView(onOpenProviders = onOpenProviders)
+                }
 
-            state.isLoading && state.sections.isEmpty() -> {
-                M3LoadingView()
-            }
+                state.isLoading && state.sections.isEmpty() -> {
+                    M3LoadingView()
+                }
 
-            state.errorMessage != null && state.sections.isEmpty() -> {
-                ErrorStateView(
-                    message = state.errorMessage!!,
-                    onRetry = { homeViewModel.retry() }
-                )
-            }
+                state.errorMessage != null && state.sections.isEmpty() -> {
+                    ErrorStateView(
+                        message = state.errorMessage!!,
+                        onRetry = { homeViewModel.retry() }
+                    )
+                }
 
             else -> {
                 val pullState = rememberPullToRefreshState()
@@ -242,10 +253,11 @@ fun HomeScreen(
                         }
                     }
                 }
+                }
             }
         }
 
-        // Auto-hiding Top Bar — transparent gradient over top hero, smoothly solid AppColors.NavBarBg when scrolled past hero
+        // Auto-hiding Top Bar — transparent gradient over top hero, genuine frosted GlassBackdropBox when scrolled past hero
         if (loadedProviders.isNotEmpty()) {
             AnimatedVisibility(
                 visible = barsVisible,
@@ -253,70 +265,93 @@ fun HomeScreen(
                 exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(200)) + fadeOut(tween(160)),
                 modifier = Modifier.align(Alignment.TopCenter)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            if (isScrolledPastHero) {
-                                Brush.verticalGradient(listOf(solidHeaderBg, solidHeaderBg))
-                            } else {
-                                Brush.verticalGradient(
-                                    listOf(AppColors.Background.copy(alpha = 0.78f), Color.Transparent)
-                                )
-                            }
-                        )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                val topBarInner: @Composable () -> Unit = {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(
                             modifier = Modifier
-                                .clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { showProviderPicker = true }
-                                .padding(vertical = 4.dp),
+                                .fillMaxWidth()
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = activeProvider?.shortDisplayName ?: "Select Provider",
-                                color = AppColors.Primary,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 240.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = Icons.Filled.KeyboardArrowDown,
-                                contentDescription = "Switch provider",
-                                tint = AppColors.TextSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .testTag("home_provider_picker_button")
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null
+                                    ) { showProviderPicker = true }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = activeProvider?.shortDisplayName ?: "Select Provider",
+                                    color = AppColors.Primary,
+                                    fontSize = 19.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = 240.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    contentDescription = "Switch provider",
+                                    tint = AppColors.TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.weight(1f))
+
+                            IconButton(
+                                onClick = { activeProvider?.let { onSearchActiveProvider(it) } },
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .testTag("home_search_provider_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search this provider",
+                                    tint = AppColors.Primary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
 
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        IconButton(
-                            onClick = { activeProvider?.let { onSearchActiveProvider(it) } },
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search this provider",
-                                tint = AppColors.Primary,
-                                modifier = Modifier.size(22.dp)
+                        if (isScrolledPastHero) {
+                            HorizontalDivider(
+                                thickness = 0.6.dp,
+                                color = Color.White.copy(alpha = 0.12f)
                             )
                         }
                     }
+                }
 
-                    if (isScrolledPastHero) {
-                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+                if (isScrolledPastHero) {
+                    GlassBackdropBox(
+                        glassState = topBarGlassState,
+                        blurRadiusDp = blurRadiusDp,
+                        tintColor = AppColors.NavBarBg.copy(alpha = 0.56f),
+                        topSpecularColor = Color.White.copy(alpha = 0.14f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_glass_top_bar")
+                    ) {
+                        topBarInner()
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.verticalGradient(
+                                    listOf(AppColors.Background.copy(alpha = 0.78f), Color.Transparent)
+                                )
+                            )
+                            .testTag("home_hero_top_bar")
+                    ) {
+                        topBarInner()
                     }
                 }
             }
@@ -327,7 +362,7 @@ fun HomeScreen(
         ProviderPickerSheet(
             providers = loadedProviders,
             activeProvider = activeProvider,
-            onSelect = { ExtensionController.selectProvider(it) },
+            onSelect = { ProviderController.selectProvider(it.key) },
             onManageProviders = onOpenProviders,
             onDismiss = { showProviderPicker = false }
         )
@@ -428,11 +463,12 @@ private fun FullBleedHeroSlider(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            if (!item.score.isNullOrBlank()) {
+                            val scoreText = item.score?.takeIf { it.isNotBlank() }
+                            if (scoreText != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(Icons.Filled.Star, null, tint = AppColors.Gold, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(3.dp))
-                                    Text(item.score, color = AppColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    Text(scoreText, color = AppColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                             val metaParts = buildList {
@@ -536,7 +572,7 @@ private fun HomeSectionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = section.mainPageData != null && section.items.size >= 4) {
+                .clickable(enabled = section.mainPageRef != null && section.items.size >= 4) {
                     onSeeAllClick()
                 }
                 .padding(horizontal = 16.dp, vertical = 4.dp),
@@ -551,7 +587,7 @@ private fun HomeSectionRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (section.mainPageData != null && section.items.size >= 4) {
+            if (section.mainPageRef != null && section.items.size >= 4) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                     contentDescription = "See all",

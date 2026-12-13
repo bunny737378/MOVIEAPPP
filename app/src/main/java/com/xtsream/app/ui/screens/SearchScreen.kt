@@ -34,15 +34,14 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xtsream.app.data.MediaCardItem
 import com.xtsream.app.data.WatchlistStore
-import com.xtsream.app.engine.ExtensionController
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.EmptyNoProvidersView
@@ -52,10 +51,13 @@ import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.MediaListRowCard
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.theme.AppColors
-import com.xtsream.app.viewmodel.ProviderSearchGroup
+import com.xtsream.app.ui.theme.LocalAppFontFamily
 import com.xtsream.app.viewmodel.SearchDubFilter
 import com.xtsream.app.viewmodel.SearchFilters
 import com.xtsream.app.viewmodel.SearchViewModel
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.ProviderSearchGroup
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,9 +68,10 @@ fun SearchScreen(
     onOpenProviders: () -> Unit
 ) {
     val state by searchViewModel.uiState.collectAsState()
-    val loadedProviders by ExtensionController.loadedProviders.collectAsState()
+    val loadedProviders by ProviderController.loadedProviders.collectAsState()
     val recentSearches by WatchlistStore.recentSearches.collectAsState()
     val focusManager = LocalFocusManager.current
+    val appFont = LocalAppFontFamily.current
 
     var showFilterSheet by remember { mutableStateOf(false) }
 
@@ -145,7 +148,11 @@ fun SearchScreen(
                     value = state.query,
                     onValueChange = { searchViewModel.onQueryChange(it) },
                     singleLine = true,
-                    textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 15.sp),
+                    textStyle = TextStyle(
+                        color = AppColors.TextPrimary,
+                        fontSize = 15.sp,
+                        fontFamily = appFont
+                    ),
                     cursorBrush = SolidColor(AppColors.Primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(
@@ -154,7 +161,9 @@ fun SearchScreen(
                             searchViewModel.executeSearch()
                         }
                     ),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("search_query_input"),
                     decorationBox = { inner ->
                         if (state.query.isEmpty()) {
                             Text(
@@ -175,7 +184,9 @@ fun SearchScreen(
                 if (state.query.isNotEmpty()) {
                     IconButton(
                         onClick = { searchViewModel.clearQuery() },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier
+                            .size(28.dp)
+                            .testTag("search_clear_query_button")
                     ) {
                         Icon(Icons.Filled.Close, "Clear", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
@@ -187,7 +198,9 @@ fun SearchScreen(
                 Box {
                     IconButton(
                         onClick = { showFilterSheet = true },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("search_filter_button")
                     ) {
                         Icon(
                             imageVector = AppIcons.Tune,
@@ -212,7 +225,9 @@ fun SearchScreen(
             if (state.selectedProviderKey != null && state.hasSearched) {
                 IconButton(
                     onClick = { searchViewModel.toggleLayoutMode() },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("search_layout_toggle_button")
                 ) {
                     Icon(
                         imageVector = if (state.isGridView) AppIcons.ViewList else AppIcons.GridView,
@@ -265,7 +280,7 @@ fun SearchScreen(
         when {
             !state.hasSearched -> {
                 if (state.selectedProviderKey == null && state.tmdbSuggestions.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp)) {
                         itemsIndexed(state.tmdbSuggestions, key = { idx, it -> "${idx}_${it.mediaType}_${it.title}_${it.year}" }) { _, suggestion ->
                             Row(
                                 modifier = Modifier
@@ -312,13 +327,13 @@ fun SearchScreen(
                         }
                     }
                 } else if (state.selectedProviderKey != null && state.quickSuggestions.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(vertical = 6.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp)) {
                         itemsIndexed(state.quickSuggestions, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, suggestion ->
                             MediaListRowCard(item = suggestion, onClick = { onMediaClick(suggestion, null) })
                         }
                     }
                 } else if (recentSearches.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+                    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)) {
                         item {
                             Row(
                                 modifier = Modifier
@@ -411,7 +426,7 @@ fun SearchScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(vertical = 16.dp),
+                        contentPadding = PaddingValues(top = 16.dp, bottom = 104.dp),
                         verticalArrangement = Arrangement.spacedBy(22.dp)
                     ) {
                         if (state.isSearching) {
@@ -487,7 +502,7 @@ fun SearchScreen(
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(16.dp),
+                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxSize()
@@ -517,7 +532,7 @@ fun SearchScreen(
 
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(vertical = 8.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         itemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
@@ -768,9 +783,15 @@ fun SearchFilterBottomSheet(
                         value = filters.titleContains,
                         onValueChange = onTitleFilterChange,
                         singleLine = true,
-                        textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 14.sp),
+                        textStyle = TextStyle(
+                            color = AppColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontFamily = LocalAppFontFamily.current
+                        ),
                         cursorBrush = SolidColor(AppColors.Primary),
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("filter_title_contains_input"),
                         decorationBox = { inner ->
                             if (filters.titleContains.isEmpty()) {
                                 Text("Word or letters in title...", color = AppColors.TextMuted, fontSize = 13.sp)

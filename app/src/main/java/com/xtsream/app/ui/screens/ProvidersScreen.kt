@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -54,22 +55,21 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
-import com.lagradost.cloudstream3.plugins.SitePlugin
-import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
-import com.xtsream.app.engine.AddSourceResult
-import com.xtsream.app.engine.ExtensionController
-import com.xtsream.app.engine.InstalledExtensionInfo
-import com.xtsream.app.engine.PluginIconCache
-import com.xtsream.app.engine.ProviderEntry
-import com.xtsream.app.stremio.StremioAddonCategory
-import com.xtsream.app.stremio.StremioAddonRecord
-import com.xtsream.app.stremio.StremioClient
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.StremioConfigureDialog
 import com.xtsream.app.ui.components.buildCoilRequest
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.app.ui.theme.LocalAppFontFamily
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.AddSourceOutcome
+import com.xtsream.provider.data.InstalledPluginInfo
+import com.xtsream.provider.data.ProviderInfo
+import com.xtsream.provider.data.RepoInfo
+import com.xtsream.provider.data.SitePluginInfo
+import com.xtsream.provider.data.StremioAddonCategoryInfo
+import com.xtsream.provider.data.StremioAddonInfo
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -79,8 +79,8 @@ private enum class ProviderEngineMode(val label: String) {
 }
 
 private data class UniversalPluginMatch(
-    val repo: RepositoryData,
-    val plugin: SitePlugin
+    val repo: RepoInfo,
+    val plugin: SitePluginInfo
 )
 
 @Composable
@@ -91,15 +91,15 @@ fun ProvidersScreen(
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
 
-    val repositories by ExtensionController.repositories.collectAsState()
-    val repoPlugins by ExtensionController.repoPlugins.collectAsState()
-    val loadingRepos by ExtensionController.loadingRepos.collectAsState()
-    val isPreloadingRepos by ExtensionController.isPreloadingRepos.collectAsState()
-    val installedPlugins by ExtensionController.installedPlugins.collectAsState()
-    val loadedProviders by ExtensionController.loadedProviders.collectAsState()
-    val activeProvider by ExtensionController.activeProvider.collectAsState()
-    val installingKeys by ExtensionController.installingKeys.collectAsState()
-    val stremioAddons by ExtensionController.stremioAddons.collectAsState()
+    val repositories by ProviderController.repositories.collectAsState()
+    val repoPlugins by ProviderController.repoPlugins.collectAsState()
+    val loadingRepos by ProviderController.loadingRepos.collectAsState()
+    val isPreloadingRepos by ProviderController.isPreloadingRepos.collectAsState()
+    val installedPlugins by ProviderController.installedPlugins.collectAsState()
+    val loadedProviders by ProviderController.loadedProviders.collectAsState()
+    val activeProvider by ProviderController.activeProvider.collectAsState()
+    val installingKeys by ProviderController.installingKeys.collectAsState()
+    val stremioAddons by ProviderController.stremioAddons.collectAsState()
 
     var engineMode by remember { mutableStateOf(ProviderEngineMode.CloudStream) }
 
@@ -114,20 +114,20 @@ fun ProvidersScreen(
     var csActiveTab by remember { mutableIntStateOf(0) } // 0 = Repositories, 1 = Installed
     var expandedRepoUrl by remember { mutableStateOf<String?>(null) }
     var pluginFilterQuery by remember { mutableStateOf("") }
-    var repoPendingDelete by remember { mutableStateOf<RepositoryData?>(null) }
+    var repoPendingDelete by remember { mutableStateOf<RepoInfo?>(null) }
 
     // Stremio state
     var stremioInput by remember { mutableStateOf("") }
     var isAddingStremio by remember { mutableStateOf(false) }
-    var selectedStremioCategory by remember { mutableStateOf(StremioAddonCategory.All) }
-    var stremioPendingDelete by remember { mutableStateOf<StremioAddonRecord?>(null) }
+    var selectedStremioCategory by remember { mutableStateOf(StremioAddonCategoryInfo.All) }
+    var stremioPendingDelete by remember { mutableStateOf<StremioAddonInfo?>(null) }
     var refreshingStremioUrl by remember { mutableStateOf<String?>(null) }
     var stremioToConfigure by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     // Automatically preload ALL repository extension lists whenever Providers screen opens
     LaunchedEffect(repositories.size) {
         if (repositories.isNotEmpty()) {
-            ExtensionController.preloadAllRepositories(force = false)
+            ProviderController.preloadAllRepositories(force = false)
         }
     }
 
@@ -150,7 +150,7 @@ fun ProvidersScreen(
                         p.internalName.contains(q, ignoreCase = true) ||
                         (p.language?.contains(q, ignoreCase = true) == true) ||
                         (p.description?.contains(q, ignoreCase = true) == true) ||
-                        (p.tvTypes?.any { it.contains(q, ignoreCase = true) } == true)
+                        p.tvTypes.any { it.contains(q, ignoreCase = true) }
                     if (matched) add(UniversalPluginMatch(repo, p))
                 }
             }
@@ -165,13 +165,13 @@ fun ProvidersScreen(
     val filteredStremioAddons = remember(stremioAddons, selectedStremioCategory, universalSearchQuery, isUniversalSearchOpen) {
         val q = if (isUniversalSearchOpen) universalSearchQuery.trim() else ""
         stremioAddons.filter { rec ->
-            val matchesCat = rec.manifest.matchesCategory(selectedStremioCategory)
+            val matchesCat = rec.matchesCategory(selectedStremioCategory)
             val matchesQ = q.isBlank() ||
-                rec.manifest.name.contains(q, ignoreCase = true) ||
-                rec.manifest.description.contains(q, ignoreCase = true) ||
-                rec.manifest.id.contains(q, ignoreCase = true) ||
-                rec.manifest.resourceNames().any { it.contains(q, ignoreCase = true) } ||
-                rec.manifest.catalogs.any { it.name.contains(q, ignoreCase = true) || it.type.contains(q, ignoreCase = true) }
+                rec.name.contains(q, ignoreCase = true) ||
+                rec.description.contains(q, ignoreCase = true) ||
+                rec.id.contains(q, ignoreCase = true) ||
+                rec.resourceNames.any { it.contains(q, ignoreCase = true) } ||
+                rec.catalogSummaries.any { it.contains(q, ignoreCase = true) }
             matchesCat && matchesQ
         }
     }
@@ -182,12 +182,12 @@ fun ProvidersScreen(
         focusManager.clearFocus()
         isAddingCs = true
         scope.launch {
-            val result = ExtensionController.addSourceFromInput(context, raw)
+            val result = ProviderController.addSourceFromInput(context, raw)
             isAddingCs = false
             result.onSuccess { res ->
                 csSourceInput = ""
                 when (res) {
-                    is AddSourceResult.RepositoryAdded -> {
+                    is AddSourceOutcome.RepositoryAdded -> {
                         csActiveTab = 0
                         expandedRepoUrl = if (res.isMetaRepoSynced && res.addedChildRepos > 0) null else res.repository.url
                         pluginFilterQuery = ""
@@ -204,7 +204,7 @@ fun ProvidersScreen(
                         AppToastManager.showSuccess(message)
                     }
 
-                    is AddSourceResult.DirectPluginInstalled -> {
+                    is AddSourceOutcome.DirectPluginInstalled -> {
                         csActiveTab = if (res.addedRepos > 0) 0 else 1
                         val verb = if (res.wasUpdate) "Updated" else "Installed"
                         val detail = when {
@@ -229,7 +229,7 @@ fun ProvidersScreen(
         // If user pasted a /configure link directly, open the in-app Stremio configurator right away!
         val cleanPath = raw.substringBefore('?').trimEnd('/')
         if (cleanPath.endsWith("/configure", ignoreCase = true)) {
-            val cfgUrl = StremioClient.configureUrlFromRawInput(raw) ?: raw
+            val cfgUrl = ProviderController.configureStremioUrlFromRawInput(raw) ?: raw
             stremioInput = ""
             stremioToConfigure = "Stremio Addon" to cfgUrl
             return
@@ -237,16 +237,16 @@ fun ProvidersScreen(
 
         isAddingStremio = true
         scope.launch {
-            val result = ExtensionController.addStremioAddon(context, raw)
+            val result = ProviderController.addStremioAddon(context, raw)
             isAddingStremio = false
             result.onSuccess { rec ->
                 stremioInput = ""
-                if (rec.manifest.configurationRequired) {
-                    AppToastManager.showSuccess("Added ${rec.manifest.name} — opening configuration...")
-                    stremioToConfigure = rec.manifest.name to rec.configureUrl
+                if (rec.configurationRequired) {
+                    AppToastManager.showSuccess("Added ${rec.name} — opening configuration...")
+                    stremioToConfigure = rec.name to rec.configureUrl
                 } else {
-                    val resSummary = rec.manifest.resourceNames().joinToString(", ").ifBlank { "addon" }
-                    AppToastManager.showSuccess("Added ${rec.manifest.name} ($resSummary)")
+                    val resSummary = rec.resourceNames.joinToString(", ").ifBlank { "addon" }
+                    AppToastManager.showSuccess("Added ${rec.name} ($resSummary)")
                 }
             }.onFailure { err ->
                 AppToastManager.showError(err.message ?: "Failed to add Stremio addon")
@@ -306,7 +306,8 @@ fun ProvidersScreen(
                         )
                     }
                     IconButton(
-                        onClick = { isUniversalSearchOpen = true }
+                        onClick = { isUniversalSearchOpen = true },
+                        modifier = Modifier.testTag("providers_search_open_button")
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Search,
@@ -340,7 +341,9 @@ fun ProvidersScreen(
                                 isUniversalSearchOpen = false
                                 focusManager.clearFocus()
                             },
-                            modifier = Modifier.size(28.dp)
+                            modifier = Modifier
+                                .size(28.dp)
+                                .testTag("providers_search_close_button")
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
@@ -354,13 +357,18 @@ fun ProvidersScreen(
                             value = universalSearchQuery,
                             onValueChange = { universalSearchQuery = it },
                             singleLine = true,
-                            textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 14.sp),
+                            textStyle = TextStyle(
+                                color = AppColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontFamily = LocalAppFontFamily.current
+                            ),
                             cursorBrush = SolidColor(AppColors.Primary),
                             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                             keyboardActions = KeyboardActions(onSearch = { focusManager.clearFocus() }),
                             modifier = Modifier
                                 .weight(1f)
-                                .focusRequester(searchFocusRequester),
+                                .focusRequester(searchFocusRequester)
+                                .testTag("providers_universal_search_input"),
                             decorationBox = { inner ->
                                 if (universalSearchQuery.isEmpty()) {
                                     Text(
@@ -471,7 +479,7 @@ fun ProvidersScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 104.dp)
                 ) {
                     item(key = "uni_count") {
                         Text(
@@ -488,8 +496,8 @@ fun ProvidersScreen(
                     ) { _, match ->
                         val installKey = "${match.repo.url}::${match.plugin.internalName}"
                         val isInstalling = installKey in installingKeys
-                        val installedVer = ExtensionController.installedVersion(match.repo.url, match.plugin)
-                        val isInstalled = ExtensionController.isPluginInstalled(match.repo.url, match.plugin)
+                        val installedVer = ProviderController.installedVersion(match.repo.url, match.plugin.internalName, match.plugin.url)
+                        val isInstalled = ProviderController.isPluginInstalled(match.repo.url, match.plugin.internalName, match.plugin.url)
                         val hasUpdate = isInstalled && installedVer != null && match.plugin.version > installedVer
 
                         SitePluginFlatRow(
@@ -500,14 +508,14 @@ fun ProvidersScreen(
                             isInstalling = isInstalling,
                             onInstall = {
                                 scope.launch {
-                                    val res = ExtensionController.installPlugin(context, match.repo.url, match.plugin)
+                                    val res = ProviderController.installPlugin(context, match.plugin)
                                     res.onSuccess { msg -> AppToastManager.showSuccess(msg) }
                                         .onFailure { err -> AppToastManager.showError(err.message ?: "Failed installing ${match.plugin.name}") }
                                 }
                             },
                             onUninstall = {
                                 scope.launch {
-                                    val res = ExtensionController.uninstallPlugin(context, match.repo.url, match.plugin)
+                                    val res = ProviderController.uninstallPlugin(context, match.repo.url, match.plugin.internalName)
                                     res.onSuccess { AppToastManager.showSuccess("Uninstalled ${match.plugin.name}") }
                                         .onFailure { err -> AppToastManager.showError(err.message ?: "Uninstall failed") }
                                 }
@@ -534,13 +542,17 @@ fun ProvidersScreen(
                 ProviderUnderlineTab(
                     label = "Repositories (${repositories.size})",
                     selected = csActiveTab == 0,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("providers_tab_repositories"),
                     onClick = { csActiveTab = 0 }
                 )
                 ProviderUnderlineTab(
                     label = "Installed (${installedPlugins.size})",
                     selected = csActiveTab == 1,
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("providers_tab_installed"),
                     onClick = { csActiveTab = 1 }
                 )
             }
@@ -576,7 +588,7 @@ fun ProvidersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp)
+                        contentPadding = PaddingValues(bottom = 104.dp)
                     ) {
                         items(repositories, key = { it.url }) { repo ->
                             val isExpanded = expandedRepoUrl == repo.url
@@ -585,7 +597,7 @@ fun ProvidersScreen(
 
                             LaunchedEffect(isExpanded, repo.url) {
                                 if (isExpanded && !repoPlugins.containsKey(repo.url)) {
-                                    ExtensionController.loadRepositoryPlugins(repo)
+                                    ProviderController.loadRepositoryPlugins(repo.url)
                                 }
                             }
 
@@ -607,7 +619,7 @@ fun ProvidersScreen(
                                 },
                                 onRefresh = {
                                     scope.launch {
-                                        val res = ExtensionController.loadRepositoryPlugins(repo, force = true)
+                                        val res = ProviderController.loadRepositoryPlugins(repo.url, force = true)
                                         res.onSuccess { list ->
                                             AppToastManager.showSuccess("Loaded ${list.size} extensions from ${repo.name}")
                                         }.onFailure { err ->
@@ -618,14 +630,14 @@ fun ProvidersScreen(
                                 onDelete = { repoPendingDelete = repo },
                                 onInstall = { plugin ->
                                     scope.launch {
-                                        val res = ExtensionController.installPlugin(context, repo.url, plugin)
+                                        val res = ProviderController.installPlugin(context, plugin)
                                         res.onSuccess { msg -> AppToastManager.showSuccess(msg) }
                                             .onFailure { err -> AppToastManager.showError(err.message ?: "Failed installing ${plugin.name}") }
                                     }
                                 },
                                 onUninstall = { plugin ->
                                     scope.launch {
-                                        val res = ExtensionController.uninstallPlugin(context, repo.url, plugin)
+                                        val res = ProviderController.uninstallPlugin(context, repo.url, plugin.internalName)
                                         res.onSuccess { AppToastManager.showSuccess("Uninstalled ${plugin.name}") }
                                             .onFailure { err -> AppToastManager.showError(err.message ?: "Uninstall failed") }
                                     }
@@ -663,19 +675,19 @@ fun ProvidersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 24.dp)
+                        contentPadding = PaddingValues(bottom = 104.dp)
                     ) {
-                        itemsIndexed(installedPlugins, key = { idx, it -> "${idx}_${it.pluginData.filePath}" }) { _, info ->
+                        itemsIndexed(installedPlugins, key = { idx, it -> "${idx}_${it.filePath}" }) { _, info ->
                             InstalledExtensionFlatRow(
                                 info = info,
                                 activeProviderKey = activeProvider?.key,
                                 onSelectEntry = { entry ->
-                                    ExtensionController.selectProvider(entry)
+                                    ProviderController.selectProvider(entry.key)
                                     AppToastManager.showSuccess("Active provider: ${entry.displayName}")
                                 },
                                 onOpenSettings = if (info.hasSettings) {
                                     {
-                                        ExtensionController.openPluginSettings(context, info.pluginData.filePath)
+                                        ProviderController.openPluginSettings(context, info.filePath)
                                             .onFailure { err ->
                                                 AppToastManager.showError(err.message ?: "Could not open extension settings")
                                             }
@@ -683,8 +695,8 @@ fun ProvidersScreen(
                                 } else null,
                                 onUninstall = {
                                     scope.launch {
-                                        val res = ExtensionController.uninstallPlugin(info.pluginData.filePath)
-                                        res.onSuccess { AppToastManager.showSuccess("Uninstalled ${info.pluginData.internalName}") }
+                                        val res = ProviderController.uninstallPlugin(info.filePath)
+                                        res.onSuccess { AppToastManager.showSuccess("Uninstalled ${info.internalName}") }
                                             .onFailure { err -> AppToastManager.showError(err.message ?: "Failed to uninstall") }
                                     }
                                 }
@@ -711,9 +723,9 @@ fun ProvidersScreen(
                     .fillMaxWidth()
                     .padding(bottom = 8.dp)
             ) {
-                items(StremioAddonCategory.entries, key = { it.name }) { category ->
+                items(StremioAddonCategoryInfo.entries, key = { it.name }) { category ->
                     val count = remember(stremioAddons, category) {
-                        stremioAddons.count { it.manifest.matchesCategory(category) }
+                        stremioAddons.count { it.matchesCategory(category) }
                     }
                     val selected = selectedStremioCategory == category
                     Row(
@@ -778,11 +790,11 @@ fun ProvidersScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 24.dp)
+                    contentPadding = PaddingValues(bottom = 104.dp)
                 ) {
                     itemsIndexed(filteredStremioAddons, key = { idx, it -> "${idx}_${it.manifestUrl}" }) { _, addon ->
                         val providerEntry = loadedProviders.firstOrNull {
-                            it.isStremio && it.api.sourcePlugin == "stremio::${addon.manifestUrl}"
+                            it.isStremio && it.sourcePlugin == "stremio::${addon.manifestUrl}"
                         }
                         StremioAddonFlatRow(
                             addon = addon,
@@ -790,25 +802,25 @@ fun ProvidersScreen(
                             isActiveProvider = providerEntry != null && providerEntry.key == activeProvider?.key,
                             isRefreshing = refreshingStremioUrl == addon.manifestUrl,
                             onSelectAsActive = { entry ->
-                                ExtensionController.selectProvider(entry)
+                                ProviderController.selectProvider(entry.key)
                                 AppToastManager.showSuccess("Active provider: ${entry.displayName}")
                             },
-                            onConfigure = if (addon.manifest.configurable || addon.manifest.configurationRequired) {
-                                { stremioToConfigure = addon.manifest.name to addon.configureUrl }
+                            onConfigure = if (addon.configurable || addon.configurationRequired) {
+                                { stremioToConfigure = addon.name to addon.configureUrl }
                             } else null,
                             onToggleEnabled = {
-                                val nowEnabled = ExtensionController.toggleStremioAddon(context, addon.manifestUrl)
+                                val nowEnabled = ProviderController.toggleStremioAddon(context, addon.manifestUrl)
                                 AppToastManager.showSuccess(
-                                    if (nowEnabled) "Enabled ${addon.manifest.name}" else "Disabled ${addon.manifest.name}"
+                                    if (nowEnabled) "Enabled ${addon.name}" else "Disabled ${addon.name}"
                                 )
                             },
                             onRefresh = {
                                 scope.launch {
                                     refreshingStremioUrl = addon.manifestUrl
-                                    val res = ExtensionController.refreshStremioAddon(context, addon.manifestUrl)
+                                    val res = ProviderController.refreshStremioAddon(context, addon.manifestUrl)
                                     refreshingStremioUrl = null
                                     res.onSuccess { updated ->
-                                        AppToastManager.showSuccess("Refreshed ${updated.manifest.name} v${updated.manifest.version}")
+                                        AppToastManager.showSuccess("Refreshed ${updated.name} v${updated.version}")
                                     }.onFailure { err ->
                                         AppToastManager.showError(err.message ?: "Refresh failed")
                                     }
@@ -837,7 +849,7 @@ fun ProvidersScreen(
                         repoPendingDelete = null
                         if (expandedRepoUrl == target.url) expandedRepoUrl = null
                         scope.launch {
-                            ExtensionController.removeRepository(context, target)
+                            ProviderController.removeRepository(context, target.url)
                             AppToastManager.showSuccess("Removed \"${target.name}\"")
                         }
                     }
@@ -860,14 +872,14 @@ fun ProvidersScreen(
             titleContentColor = AppColors.TextPrimary,
             textContentColor = AppColors.TextSecondary,
             title = { Text("Remove Stremio Addon?", fontWeight = FontWeight.Bold) },
-            text = { Text("Remove \"${addon.manifest.name}\" from your installed Stremio addons?") },
+            text = { Text("Remove \"${addon.name}\" from your installed Stremio addons?") },
             confirmButton = {
                 TextButton(
                     onClick = {
                         val target = addon
                         stremioPendingDelete = null
-                        ExtensionController.removeStremioAddon(context, target.manifestUrl)
-                        AppToastManager.showSuccess("Removed \"${target.manifest.name}\"")
+                        ProviderController.removeStremioAddon(context, target.manifestUrl)
+                        AppToastManager.showSuccess("Removed \"${target.name}\"")
                     }
                 ) {
                     Text("Remove", color = AppColors.Danger, fontWeight = FontWeight.Bold)
@@ -889,10 +901,10 @@ fun ProvidersScreen(
                 stremioToConfigure = null
                 isAddingStremio = true
                 scope.launch {
-                    val res = ExtensionController.addStremioAddon(context, capturedManifestUrl)
+                    val res = ProviderController.addStremioAddon(context, capturedManifestUrl)
                     isAddingStremio = false
                     res.onSuccess { rec ->
-                        AppToastManager.showSuccess("Configured ${rec.manifest.name}")
+                        AppToastManager.showSuccess("Configured ${rec.name}")
                     }.onFailure { err ->
                         AppToastManager.showError(err.message ?: "Failed applying configured addon")
                     }
@@ -943,11 +955,17 @@ private fun SourceAddInputBar(
                     onValueChange = onValueChange,
                     singleLine = true,
                     enabled = !isAdding,
-                    textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 14.sp),
+                    textStyle = TextStyle(
+                        color = AppColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = LocalAppFontFamily.current
+                    ),
                     cursorBrush = SolidColor(AppColors.Primary),
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("providers_source_input"),
                     decorationBox = { inner ->
                         if (value.isEmpty()) {
                             Text(
@@ -982,7 +1000,9 @@ private fun SourceAddInputBar(
                 ),
                 shape = RoundedCornerShape(10.dp),
                 contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier.height(46.dp)
+                modifier = Modifier
+                    .height(46.dp)
+                    .testTag("providers_source_add_button")
             ) {
                 if (isAdding) {
                     M3InlineSpinner(size = 18.dp, color = AppColors.Primary)
@@ -1025,18 +1045,18 @@ private fun ProviderUnderlineTab(
 
 @Composable
 private fun RepositoryFlatItem(
-    repo: RepositoryData,
+    repo: RepoInfo,
     isExpanded: Boolean,
     isLoading: Boolean,
-    plugins: List<SitePlugin>,
+    plugins: List<SitePluginInfo>,
     filterQuery: String,
     onFilterChange: (String) -> Unit,
     installingKeys: Set<String>,
     onToggleExpand: () -> Unit,
     onRefresh: () -> Unit,
     onDelete: () -> Unit,
-    onInstall: (SitePlugin) -> Unit,
-    onUninstall: (SitePlugin) -> Unit
+    onInstall: (SitePluginInfo) -> Unit,
+    onUninstall: (SitePluginInfo) -> Unit
 ) {
     val context = LocalContext.current
 
@@ -1149,7 +1169,11 @@ private fun RepositoryFlatItem(
                                 value = filterQuery,
                                 onValueChange = onFilterChange,
                                 singleLine = true,
-                                textStyle = TextStyle(color = AppColors.TextPrimary, fontSize = 13.sp),
+                                textStyle = TextStyle(
+                                    color = AppColors.TextPrimary,
+                                    fontSize = 13.sp,
+                                    fontFamily = LocalAppFontFamily.current
+                                ),
                                 cursorBrush = SolidColor(AppColors.Primary),
                                 modifier = Modifier.weight(1f),
                                 decorationBox = { inner ->
@@ -1180,8 +1204,8 @@ private fun RepositoryFlatItem(
                     filtered.forEach { plugin ->
                         val installKey = "${repo.url}::${plugin.internalName}"
                         val isInstalling = installKey in installingKeys
-                        val installedVer = ExtensionController.installedVersion(repo.url, plugin)
-                        val isInstalled = ExtensionController.isPluginInstalled(repo.url, plugin)
+                        val installedVer = ProviderController.installedVersion(repo.url, plugin.internalName, plugin.url)
+                        val isInstalled = ProviderController.isPluginInstalled(repo.url, plugin.internalName, plugin.url)
                         val hasUpdate = isInstalled && installedVer != null && plugin.version > installedVer
 
                         SitePluginFlatRow(
@@ -1204,7 +1228,7 @@ private fun RepositoryFlatItem(
 
 @Composable
 private fun SitePluginFlatRow(
-    plugin: SitePlugin,
+    plugin: SitePluginInfo,
     repoNameBadge: String?,
     isInstalled: Boolean,
     hasUpdate: Boolean,
@@ -1254,10 +1278,11 @@ private fun SitePluginFlatRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (!plugin.language.isNullOrBlank()) {
+                    val langText = plugin.language?.takeIf { it.isNotBlank() }
+                    if (langText != null) {
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = plugin.language.uppercase(),
+                            text = langText.uppercase(),
                             color = AppColors.TextMuted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -1331,9 +1356,9 @@ private fun SitePluginFlatRow(
 
 @Composable
 private fun InstalledExtensionFlatRow(
-    info: InstalledExtensionInfo,
+    info: InstalledPluginInfo,
     activeProviderKey: String?,
-    onSelectEntry: (ProviderEntry) -> Unit,
+    onSelectEntry: (ProviderInfo) -> Unit,
     onOpenSettings: (() -> Unit)?,
     onUninstall: () -> Unit
 ) {
@@ -1347,13 +1372,13 @@ private fun InstalledExtensionFlatRow(
                 CachedIconTile(
                     cachedPath = info.cachedIconPath,
                     remoteUrl = info.iconUrl,
-                    contentDescription = info.pluginData.internalName,
+                    contentDescription = info.internalName,
                     size = 38
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = info.pluginData.internalName,
+                        text = info.internalName,
                         color = AppColors.TextPrimary,
                         fontSize = 15.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -1362,8 +1387,8 @@ private fun InstalledExtensionFlatRow(
                     )
                     Text(
                         text = buildString {
-                            if (info.pluginData.version > 0) append("v${info.pluginData.version} • ")
-                            append(info.sourceLabel.ifBlank { if (info.pluginData.isOnline) "Installed .cs3" else "Local .cs3" })
+                            if (info.version > 0) append("v${info.version} • ")
+                            append(info.sourceLabel.ifBlank { if (info.isOnline) "Installed .cs3" else "Local .cs3" })
                         },
                         color = AppColors.TextMuted,
                         fontSize = 12.sp,
@@ -1420,22 +1445,22 @@ private fun InstalledExtensionFlatRow(
 
 @Composable
 private fun StremioAddonFlatRow(
-    addon: StremioAddonRecord,
-    providerEntry: ProviderEntry?,
+    addon: StremioAddonInfo,
+    providerEntry: ProviderInfo?,
     isActiveProvider: Boolean,
     isRefreshing: Boolean,
-    onSelectAsActive: (ProviderEntry) -> Unit,
+    onSelectAsActive: (ProviderInfo) -> Unit,
     onConfigure: (() -> Unit)?,
     onToggleEnabled: () -> Unit,
     onRefresh: () -> Unit,
     onDelete: () -> Unit
 ) {
     val context = LocalContext.current
-    val cachedIcon = remember(addon.manifest.logo) {
-        PluginIconCache.getCachedIconFile(context, addon.manifest.logo)?.absolutePath
+    val cachedIcon = remember(addon.logo) {
+        ProviderController.getCachedIconPath(context, addon.logo)
     }
-    val resources = remember(addon.manifest) {
-        addon.manifest.resourceNames().map { r ->
+    val resources = remember(addon.resourceNames) {
+        addon.resourceNames.map { r ->
             when (r.lowercase()) {
                 "catalog" -> "Catalog"
                 "meta" -> "Meta"
@@ -1456,15 +1481,15 @@ private fun StremioAddonFlatRow(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 CachedIconTile(
                     cachedPath = cachedIcon,
-                    remoteUrl = addon.manifest.logo,
-                    contentDescription = addon.manifest.name,
+                    remoteUrl = addon.logo,
+                    contentDescription = addon.name,
                     size = 40
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = addon.manifest.name,
+                            text = addon.name,
                             color = if (addon.enabled) AppColors.TextPrimary else AppColors.TextMuted,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -1474,12 +1499,12 @@ private fun StremioAddonFlatRow(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "v${addon.manifest.version}",
+                            text = "v${addon.version}",
                             color = AppColors.TextMuted,
                             fontSize = 11.sp
                         )
                     }
-                    if (addon.manifest.configurationRequired) {
+                    if (addon.configurationRequired) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "Configuration required — tap gear icon to configure",
@@ -1489,10 +1514,10 @@ private fun StremioAddonFlatRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                    } else if (addon.manifest.description.isNotBlank()) {
+                    } else if (addon.description.isNotBlank()) {
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
-                            text = addon.manifest.description,
+                            text = addon.description,
                             color = AppColors.TextSecondary,
                             fontSize = 12.sp,
                             maxLines = 2,
@@ -1506,7 +1531,7 @@ private fun StremioAddonFlatRow(
                         Icon(
                             imageVector = Icons.Filled.Settings,
                             contentDescription = "Configure addon",
-                            tint = if (addon.manifest.configurationRequired) AppColors.Warning else AppColors.Primary,
+                            tint = if (addon.configurationRequired) AppColors.Warning else AppColors.Primary,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -1550,9 +1575,9 @@ private fun StremioAddonFlatRow(
                         )
                     }
                 }
-                if (addon.manifest.catalogs.isNotEmpty()) {
+                if (addon.catalogCount > 0) {
                     Text(
-                        text = "${addon.manifest.catalogs.size} cat.",
+                        text = "${addon.catalogCount} cat.",
                         color = AppColors.TextMuted,
                         fontSize = 10.sp
                     )

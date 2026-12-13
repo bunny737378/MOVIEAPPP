@@ -85,8 +85,6 @@ tasks.withType<KotlinJvmCompile>().configureEach {
         jvmTarget.set(JvmTarget.JVM_17)
         jvmDefault.set(JvmDefaultMode.ENABLE)
         optIn.addAll(
-            "com.lagradost.cloudstream3.InternalAPI",
-            "com.lagradost.cloudstream3.Prerelease",
             "kotlin.uuid.ExperimentalUuidApi",
             "kotlin.time.ExperimentalTime",
         )
@@ -94,6 +92,7 @@ tasks.withType<KotlinJvmCompile>().configureEach {
 }
 
 dependencies {
+    implementation(project(":provider"))
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     implementation(libs.androidx.core.ktx)
@@ -104,8 +103,8 @@ dependencies {
     implementation(libs.androidx.annotation)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.androidx.viewbinding)
-    implementation(libs.androidx.cardview)
+    // implementation(libs.androidx.viewbinding)
+    // implementation(libs.androidx.cardview)
 
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.ui)
@@ -117,29 +116,29 @@ dependencies {
     implementation(libs.coil3.compose)
     implementation(libs.coil3.network.okhttp)
 
-    // CloudStream .cs3 extension execution runtime & compatibility dependencies
-    implementation(libs.okhttp)
-    implementation(libs.okhttp.brotli)
-    implementation(libs.okhttp.dnsoverhttps)
-    implementation(libs.nicehttp)
-    implementation(libs.conscrypt.android)
-    implementation(libs.jackson.module.kotlin)
-    implementation(libs.jsoup)
-    implementation(libs.ksoup)
-    implementation(libs.ktor.http)
-    implementation(libs.rhino)
-    implementation(libs.cryptography.core)
-    implementation(libs.cryptography.provider.optimal)
-    implementation(libs.newpipeextractor)
-    implementation(libs.kotlin.reflect)
+    // Moved to :provider module
+    // implementation(libs.okhttp)
+    // implementation(libs.okhttp.brotli)
+    // implementation(libs.okhttp.dnsoverhttps)
+    // implementation(libs.nicehttp)
+    // implementation(libs.conscrypt.android)
+    // implementation(libs.jackson.module.kotlin)
+    // implementation(libs.jsoup)
+    // implementation(libs.ksoup)
+    // implementation(libs.ktor.http)
+    // implementation(libs.rhino)
+    // implementation(libs.cryptography.core)
+    // implementation(libs.cryptography.provider.optimal)
+    // implementation(libs.newpipeextractor)
+    // implementation(libs.kotlin.reflect)
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)
-    implementation(libs.kotlinx.serialization.json.okio)
-    implementation(libs.kotlinx.datetime)
-    implementation(libs.kotlinx.io.core)
-    implementation(libs.kotlinx.atomicfu)
-    implementation(libs.kotlinx.collections.immutable)
-    implementation(libs.gson)
-    implementation(libs.fuzzywuzzy)
+    // implementation(libs.kotlinx.serialization.json.okio)
+    // implementation(libs.kotlinx.datetime)
+    // implementation(libs.kotlinx.io.core)
+    // implementation(libs.kotlinx.atomicfu)
+    // implementation(libs.kotlinx.collections.immutable)
+    // implementation(libs.gson)
+    // implementation(libs.fuzzywuzzy)
 }

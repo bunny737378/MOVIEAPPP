@@ -16,16 +16,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.xtsream.app.data.MediaCardItem
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.MediaListRowCard
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.provider.data.MediaCardItem
 
 @Composable
 fun WatchlistScreen(
@@ -59,7 +60,8 @@ fun WatchlistScreen(
                     onClick = {
                         WatchlistStore.clearRecentlyViewed()
                         AppToastManager.showSuccess("Cleared recent history")
-                    }
+                    },
+                    modifier = Modifier.testTag("library_clear_recent_button")
                 ) {
                     Text("Clear", color = AppColors.TextSecondary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
@@ -71,13 +73,17 @@ fun WatchlistScreen(
             LibraryUnderlineTab(
                 label = "Watchlist (${watchlist.size})",
                 selected = activeTab == 0,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_tab_watchlist"),
                 onClick = { activeTab = 0 }
             )
             LibraryUnderlineTab(
                 label = "Recent (${recentViewed.size})",
                 selected = activeTab == 1,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("library_tab_recent"),
                 onClick = { activeTab = 1 }
             )
         }
@@ -101,7 +107,7 @@ fun WatchlistScreen(
             } else {
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                     modifier = Modifier.fillMaxSize()
@@ -132,7 +138,7 @@ fun WatchlistScreen(
                 }
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(vertical = 8.dp),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     itemsIndexed(recentViewed, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->

@@ -3,11 +3,9 @@ package com.xtsream.app.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.lagradost.cloudstream3.MainPageData
-import com.lagradost.cloudstream3.MainPageRequest
-import com.xtsream.app.data.MediaCardItem
-import com.xtsream.app.data.toMediaCardItem
-import com.xtsream.app.engine.ExtensionController
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.MainPageRef
+import com.xtsream.provider.data.MediaCardItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -16,7 +14,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicLong
 
 sealed class SeeAllSource {
@@ -25,7 +22,7 @@ sealed class SeeAllSource {
         val apiName: String,
         val displayName: String,
         val title: String,
-        val mainPageData: MainPageData,
+        val mainPageRef: MainPageRef,
         val initialItems: List<MediaCardItem>,
         val hasNext: Boolean
     ) : SeeAllSource()
@@ -132,66 +129,30 @@ class SeeAllViewModel : ViewModel() {
         pageJob?.cancel()
         pageJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                when (src) {
-                    is SeeAllSource.HomeCategory -> {
-                        val api = ExtensionController.resolveApi(src.apiKey, src.apiName)
-                        if (api == null) {
-                            if (pageRequestCounter.get() == myRequestId) {
-                                _uiState.update { it.copy(isLoadingMore = false, hasMore = false) }
-                            }
-                            return@launch
-                        }
-                        val req = MainPageRequest(
-                            name = src.mainPageData.name,
-                            data = src.mainPageData.data,
-                            horizontalImages = src.mainPageData.horizontalImages
-                        )
-                        val resp = withTimeoutOrNull(35_000L) { api.getMainPage(page, req) }
-                        if (pageRequestCounter.get() != myRequestId) return@launch
+                val resp = when (src) {
+                    is SeeAllSource.HomeCategory -> ProviderController.loadHomeCategoryPage(
+                        apiKey = src.apiKey,
+                        apiName = src.apiName,
+                        mainPageRef = src.mainPageRef,
+                        page = page
+                    )
+                    is SeeAllSource.SearchProvider -> ProviderController.searchProvider(
+                        apiKey = src.apiKey,
+                        apiName = src.apiName,
+                        query = src.query,
+                        page = page
+                    )
+                }
+                if (pageRequestCounter.get() != myRequestId) return@launch
 
-                        val newItems = resp?.items?.flatMap { hl ->
-                            hl.list.map {
-                                it.toMediaCardItem(
-                                    isHorizontal = hl.isHorizontalImages,
-                                    apiKey = src.apiKey
-                                )
-                            }
-                        }.orEmpty()
-
-                        _uiState.update { st ->
-                            val merged = (st.items + newItems).distinctBy { it.url }
-                            st.copy(
-                                isLoadingMore = false,
-                                items = merged,
-                                nextPage = page + 1,
-                                hasMore = resp?.hasNext == true && newItems.isNotEmpty()
-                            )
-                        }
-                    }
-
-                    is SeeAllSource.SearchProvider -> {
-                        val api = ExtensionController.resolveApi(src.apiKey, src.apiName)
-                        if (api == null) {
-                            if (pageRequestCounter.get() == myRequestId) {
-                                _uiState.update { it.copy(isLoadingMore = false, hasMore = false) }
-                            }
-                            return@launch
-                        }
-                        val resp = withTimeoutOrNull(35_000L) { api.search(src.query, page) }
-                        if (pageRequestCounter.get() != myRequestId) return@launch
-
-                        val newItems = resp?.items?.map { it.toMediaCardItem(apiKey = src.apiKey) }.orEmpty()
-
-                        _uiState.update { st ->
-                            val merged = (st.items + newItems).distinctBy { it.url }
-                            st.copy(
-                                isLoadingMore = false,
-                                items = merged,
-                                nextPage = page + 1,
-                                hasMore = resp?.hasNext == true && newItems.isNotEmpty()
-                            )
-                        }
-                    }
+                _uiState.update { st ->
+                    val merged = (st.items + resp.items).distinctBy { it.url }
+                    st.copy(
+                        isLoadingMore = false,
+                        items = merged,
+                        nextPage = page + 1,
+                        hasMore = resp.hasNext && resp.items.isNotEmpty()
+                    )
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -202,7 +163,10 @@ class SeeAllViewModel : ViewModel() {
                         it.copy(
                             isLoadingMore = false,
                             hasMore = false,
-                            errorMessage = formatFriendlyError(t, _uiState.value.subtitle.ifBlank { "provider" })
+                            errorMessage = ProviderController.formatFriendlyError(
+                                t,
+                                _uiState.value.subtitle.ifBlank { "provider" }
+                            )
                         )
                     }
                 }

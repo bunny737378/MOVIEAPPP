@@ -19,12 +19,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.xtsream.app.data.MediaCardItem
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.MediaListRowCard
@@ -33,6 +33,7 @@ import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.SearchDubFilter
 import com.xtsream.app.viewmodel.SeeAllSource
 import com.xtsream.app.viewmodel.SeeAllViewModel
+import com.xtsream.provider.data.MediaCardItem
 
 @Composable
 fun SeeAllScreen(
@@ -80,7 +81,10 @@ fun SeeAllScreen(
                 .padding(horizontal = 8.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("see_all_back_button")
+            ) {
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = AppColors.Primary)
             }
             Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -104,7 +108,10 @@ fun SeeAllScreen(
             }
 
             Box {
-                IconButton(onClick = { showFilterSheet = true }) {
+                IconButton(
+                    onClick = { showFilterSheet = true },
+                    modifier = Modifier.testTag("see_all_filter_button")
+                ) {
                     Icon(
                         imageVector = AppIcons.Tune,
                         contentDescription = "Filters",
@@ -124,7 +131,10 @@ fun SeeAllScreen(
                 }
             }
 
-            IconButton(onClick = { vm.toggleLayoutMode() }) {
+            IconButton(
+                onClick = { vm.toggleLayoutMode() },
+                modifier = Modifier.testTag("see_all_layout_toggle_button")
+            ) {
                 Icon(
                     imageVector = if (state.isGridView) AppIcons.ViewList else AppIcons.GridView,
                     contentDescription = "Toggle view",

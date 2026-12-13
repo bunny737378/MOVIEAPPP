@@ -3,13 +3,12 @@ package com.xtsream.app.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.xtsream.app.data.MediaCardItem
-import com.xtsream.app.data.TmdbSuggestion
-import com.xtsream.app.data.TmdbSuggestionsApi
 import com.xtsream.app.data.WatchlistStore
-import com.xtsream.app.data.toMediaCardItem
-import com.xtsream.app.engine.ExtensionController
-import com.xtsream.app.engine.ProviderEntry
+import com.xtsream.provider.controller.ProviderController
+import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.ProviderInfo
+import com.xtsream.provider.data.ProviderSearchGroup
+import com.xtsream.provider.data.TmdbSuggestion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,7 +19,6 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SearchDubFilter(val label: String) {
@@ -55,11 +53,9 @@ data class SearchFilters(
         }
         if (minRating != null) {
             val parsed = item.score?.toDoubleOrNull()
-            // Only filter items that actually have a rating; items without a rating stay visible
             if (parsed != null && parsed < minRating) return false
         }
         if (dubFilter != SearchDubFilter.All) {
-            // Only apply sub/dub filter to items that declare sub or dub metadata; others always remain visible
             if (item.hasSub || item.hasDub) {
                 when (dubFilter) {
                     SearchDubFilter.All -> Unit
@@ -73,17 +69,9 @@ data class SearchFilters(
     }
 }
 
-data class ProviderSearchGroup(
-    val providerKey: String,
-    val displayName: String,
-    val apiName: String,
-    val items: List<MediaCardItem>,
-    val hasMore: Boolean = false
-)
-
 data class SearchUiState(
     val query: String = "",
-    val selectedProviderKey: String? = null, // null = All Installed Providers
+    val selectedProviderKey: String? = null,
     val filters: SearchFilters = SearchFilters(),
     val isSearching: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -141,7 +129,6 @@ class SearchViewModel : ViewModel() {
             }
             return
         }
-
         triggerSuggestions(newQuery)
     }
 
@@ -155,13 +142,12 @@ class SearchViewModel : ViewModel() {
 
         val selectedKey = _uiState.value.selectedProviderKey
         if (selectedKey == null) {
-            // "All" providers selected -> TMDB /search/multi suggestions
             _uiState.update { it.copy(quickSuggestions = emptyList()) }
             quickJob = viewModelScope.launch(Dispatchers.IO) {
                 try {
                     delay(240)
                     val list = withTimeoutOrNull(8_000L) {
-                        TmdbSuggestionsApi.suggest(trimmed, limit = 8)
+                        ProviderController.suggestTmdb(trimmed, limit = 8)
                     }.orEmpty()
                     if (_uiState.value.selectedProviderKey == null && _uiState.value.query.trim() == trimmed) {
                         _uiState.update { it.copy(tmdbSuggestions = list) }
@@ -172,19 +158,12 @@ class SearchViewModel : ViewModel() {
                 }
             }
         } else {
-            // Specific provider selected -> call ONLY that provider's quickSearch if hasQuickSearch == true
             _uiState.update { it.copy(tmdbSuggestions = emptyList()) }
-            val targetEntry = resolveSingleTargetEntry()
-            val targetApi = targetEntry?.api
-            if (targetEntry != null && targetApi != null && targetApi.hasQuickSearch) {
+            if (ProviderController.supportsQuickSearch(selectedKey)) {
                 quickJob = viewModelScope.launch(Dispatchers.IO) {
                     try {
                         delay(300)
-                        val res = withTimeoutOrNull(12_000L) { targetApi.quickSearch(trimmed) }
-                        val mapped = res.orEmpty()
-                            .map { it.toMediaCardItem(apiKey = targetEntry.key) }
-                            .distinctBy { it.url }
-                            .take(8)
+                        val mapped = ProviderController.quickSearch(selectedKey, trimmed)
                         if (_uiState.value.selectedProviderKey == selectedKey && _uiState.value.query.trim() == trimmed) {
                             _uiState.update { it.copy(quickSuggestions = mapped) }
                         }
@@ -273,7 +252,7 @@ class SearchViewModel : ViewModel() {
         searchJob?.cancel()
         loadMoreJob?.cancel()
 
-        val providers = ExtensionController.loadedProviders.value
+        val providers = ProviderController.loadedProviders.value
         if (providers.isEmpty()) {
             _uiState.update {
                 it.copy(
@@ -286,7 +265,7 @@ class SearchViewModel : ViewModel() {
             return
         }
 
-        val singleEntry = resolveSingleTargetEntry()
+        val singleInfo = resolveSingleTargetInfo()
         _uiState.update {
             it.copy(
                 query = q,
@@ -303,48 +282,42 @@ class SearchViewModel : ViewModel() {
             )
         }
 
-        if (singleEntry != null) {
-            searchSingleProvider(singleEntry, q, myRequestId)
+        if (singleInfo != null) {
+            searchSingleProvider(singleInfo, q, myRequestId)
         } else {
-            searchAllProviders(providers, q, myRequestId)
+            searchAllProviders(q, myRequestId)
         }
     }
 
-    private fun resolveSingleTargetEntry(): ProviderEntry? {
+    private fun resolveSingleTargetInfo(): ProviderInfo? {
         val key = _uiState.value.selectedProviderKey ?: return null
-        return ExtensionController.getProviderByKey(key)
+        return ProviderController.getProviderByKey(key)
     }
 
-    private fun searchSingleProvider(entry: ProviderEntry, query: String, myRequestId: Long) {
+    private fun searchSingleProvider(info: ProviderInfo, query: String, myRequestId: Long) {
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val respList = withTimeoutOrNull(45_000L) {
-                    entry.api.search(query, 1)
-                }
+                val resp = ProviderController.searchProvider(info.key, info.apiName, query, 1)
                 if (searchRequestCounter.get() != myRequestId) return@launch
 
-                val items = respList?.items
-                    ?.map { it.toMediaCardItem(apiKey = entry.key) }
-                    ?.distinctBy { it.url }
-                    .orEmpty()
                 _uiState.update {
                     it.copy(
                         isSearching = false,
-                        singleProviderItems = items,
+                        singleProviderItems = resp.items,
                         nextPage = 2,
-                        hasMoreSingle = respList?.hasNext == true && items.isNotEmpty(),
-                        errorMessage = if (items.isEmpty()) "No matches in ${entry.shortDisplayName} for \"$query\"." else null
+                        hasMoreSingle = resp.hasNext && resp.items.isNotEmpty(),
+                        errorMessage = if (resp.items.isEmpty()) "No matches in ${info.shortDisplayName} for \"$query\"." else null
                     )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w(TAG, "Search failed for ${entry.displayName}", t)
+                Log.w(TAG, "Search failed for ${info.displayName}", t)
                 if (searchRequestCounter.get() == myRequestId) {
                     _uiState.update {
                         it.copy(
                             isSearching = false,
-                            errorMessage = formatFriendlyError(t, entry.shortDisplayName)
+                            errorMessage = ProviderController.formatFriendlyError(t, info.shortDisplayName)
                         )
                     }
                 }
@@ -354,7 +327,7 @@ class SearchViewModel : ViewModel() {
 
     fun loadMoreSingleProvider() {
         val state = _uiState.value
-        val entry = resolveSingleTargetEntry() ?: return
+        val info = resolveSingleTargetInfo() ?: return
         if (state.isLoadingMore || !state.hasMoreSingle || state.query.isBlank()) return
 
         val myLoadMoreId = loadMoreCounter.incrementAndGet()
@@ -364,25 +337,22 @@ class SearchViewModel : ViewModel() {
         loadMoreJob?.cancel()
         loadMoreJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val respList = withTimeoutOrNull(35_000L) {
-                    entry.api.search(state.query.trim(), pageToFetch)
-                }
+                val resp = ProviderController.searchProvider(info.key, info.apiName, state.query.trim(), pageToFetch)
                 if (loadMoreCounter.get() != myLoadMoreId) return@launch
 
-                val moreItems = respList?.items?.map { it.toMediaCardItem(apiKey = entry.key) }.orEmpty()
                 _uiState.update { current ->
-                    val merged = (current.singleProviderItems + moreItems).distinctBy { it.url }
+                    val merged = (current.singleProviderItems + resp.items).distinctBy { it.url }
                     current.copy(
                         isLoadingMore = false,
                         singleProviderItems = merged,
                         nextPage = pageToFetch + 1,
-                        hasMoreSingle = respList?.hasNext == true && moreItems.isNotEmpty()
+                        hasMoreSingle = resp.hasNext && resp.items.isNotEmpty()
                     )
                 }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (t: Throwable) {
-                Log.w(TAG, "Load more failed for ${entry.displayName}", t)
+                Log.w(TAG, "Load more failed for ${info.displayName}", t)
                 if (loadMoreCounter.get() == myLoadMoreId) {
                     _uiState.update { it.copy(isLoadingMore = false, hasMoreSingle = false) }
                 }
@@ -390,47 +360,27 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    private fun searchAllProviders(providers: List<ProviderEntry>, query: String, myRequestId: Long) {
+    private fun searchAllProviders(query: String, myRequestId: Long) {
         searchJob = viewModelScope.launch(Dispatchers.IO) {
-            val remaining = AtomicInteger(providers.size)
-            providers.forEach { entry ->
-                launch(Dispatchers.IO) {
-                    try {
-                        val respList = withTimeoutOrNull(35_000L) {
-                            entry.api.search(query, 1)
-                        }
-                        if (searchRequestCounter.get() != myRequestId) return@launch
-                        val items = respList?.items
-                            ?.map { it.toMediaCardItem(apiKey = entry.key) }
-                            ?.distinctBy { it.url }
-                            .orEmpty()
-                        if (items.isNotEmpty()) {
-                            _uiState.update { current ->
-                                val updated = (current.globalGroups + ProviderSearchGroup(
-                                    providerKey = entry.key,
-                                    displayName = entry.shortDisplayName,
-                                    apiName = entry.api.name,
-                                    items = items,
-                                    hasMore = respList?.hasNext == true
-                                )).distinctBy { it.providerKey }
-                                current.copy(globalGroups = updated)
-                            }
-                        }
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (t: Throwable) {
-                        Log.w(TAG, "Global search error on ${entry.displayName}", t)
-                    } finally {
-                        if (searchRequestCounter.get() == myRequestId && remaining.decrementAndGet() <= 0) {
-                            _uiState.update { current ->
-                                current.copy(
-                                    isSearching = false,
-                                    errorMessage = if (current.globalGroups.isEmpty()) {
-                                        "No results found across installed providers for \"$query\"."
-                                    } else null
-                                )
-                            }
-                        }
+            try {
+                ProviderController.searchAllProvidersRealtime(query) { group ->
+                    if (searchRequestCounter.get() != myRequestId) return@searchAllProvidersRealtime
+                    _uiState.update { current ->
+                        val updated = (current.globalGroups + group).distinctBy { it.providerKey }
+                        current.copy(globalGroups = updated)
+                    }
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                if (searchRequestCounter.get() == myRequestId) {
+                    _uiState.update { current ->
+                        current.copy(
+                            isSearching = false,
+                            errorMessage = if (current.globalGroups.isEmpty()) {
+                                "No results found across installed providers for \"$query\"."
+                            } else null
+                        )
                     }
                 }
             }

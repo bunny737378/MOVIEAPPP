@@ -17,17 +17,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.preference.PreferenceManager
-import com.xtsream.app.R
+import com.xtsream.app.data.BlurSettingsStore
 import com.xtsream.app.data.WatchlistStore
-import com.xtsream.app.engine.ExtensionController
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.provider.controller.ProviderController
+import kotlin.math.roundToInt
 
 private data class DnsOption(val id: Int, val label: String, val subtitle: String)
 
@@ -43,13 +44,16 @@ private val DNS_OPTIONS = listOf(
 )
 
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(
+    onOpenBlurSettings: () -> Unit = {}
+) {
     val context = LocalContext.current
     val recentSearches by WatchlistStore.recentSearches.collectAsState()
     val recentViewed by WatchlistStore.recentlyViewed.collectAsState()
+    val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
 
     val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
-    val dnsKey = stringResource(R.string.dns_key)
+    val dnsKey = ProviderController.DNS_PREF_KEY
     var selectedDns by remember(dnsKey) { mutableIntStateOf(prefs.getInt(dnsKey, 0)) }
     var showDnsDialog by remember { mutableStateOf(false) }
 
@@ -75,8 +79,21 @@ fun SettingsScreen() {
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            contentPadding = PaddingValues(bottom = 104.dp)
         ) {
+            item(key = "appearance_group") {
+                SettingsCategoryHeader("APPEARANCE")
+                SettingsFlatRow(
+                    icon = AppIcons.BlurOn,
+                    title = "Blur",
+                    subtitle = "Glass blur intensity (${blurRadius.roundToInt()} dp)",
+                    showChevron = true,
+                    modifier = Modifier.testTag("settings_blur_row"),
+                    onClick = onOpenBlurSettings
+                )
+                HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+            }
+
             item(key = "network_group") {
                 SettingsCategoryHeader("NETWORK")
                 SettingsFlatRow(
@@ -84,6 +101,7 @@ fun SettingsScreen() {
                     title = "DNS over HTTPS",
                     subtitle = currentDnsLabel,
                     showChevron = true,
+                    modifier = Modifier.testTag("settings_dns_row"),
                     onClick = { showDnsDialog = true }
                 )
                 HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
@@ -95,8 +113,9 @@ fun SettingsScreen() {
                     icon = Icons.Filled.Delete,
                     title = "Clear HTTP Cache",
                     subtitle = "Free cached network responses",
+                    modifier = Modifier.testTag("settings_clear_http_cache_row"),
                     onClick = {
-                        val freedBytes = ExtensionController.clearHttpCache(context)
+                        val freedBytes = ProviderController.clearHttpCache(context)
                         val kb = freedBytes / 1024.0
                         val formatted = if (kb >= 1024.0) String.format("%.1f MB", kb / 1024.0) else String.format("%.0f KB", kb)
                         AppToastManager.showSuccess("Cleared HTTP cache ($formatted freed)")
@@ -106,6 +125,7 @@ fun SettingsScreen() {
                     icon = Icons.Filled.Delete,
                     title = "Clear Search History",
                     subtitle = "${recentSearches.size} saved query(s)",
+                    modifier = Modifier.testTag("settings_clear_search_row"),
                     onClick = {
                         WatchlistStore.clearRecentSearches()
                         AppToastManager.showSuccess("Search history cleared")
@@ -115,6 +135,7 @@ fun SettingsScreen() {
                     icon = AppIcons.History,
                     title = "Clear Recently Viewed",
                     subtitle = "${recentViewed.size} title(s) in history",
+                    modifier = Modifier.testTag("settings_clear_recent_row"),
                     onClick = {
                         WatchlistStore.clearRecentlyViewed()
                         AppToastManager.showSuccess("Recently viewed cleared")
@@ -141,7 +162,7 @@ fun SettingsScreen() {
                                 .clickable {
                                     selectedDns = option.id
                                     prefs.edit().putInt(dnsKey, option.id).apply()
-                                    ExtensionController.reinitNetworkClients(context)
+                                    ProviderController.reinitNetworkClients(context)
                                     showDnsDialog = false
                                     AppToastManager.showSuccess("DNS set to ${option.label}")
                                 }
@@ -198,11 +219,12 @@ private fun SettingsFlatRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
+    modifier: Modifier = Modifier,
     showChevron: Boolean = false,
     onClick: () -> Unit
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable { onClick() }
             .padding(horizontal = 16.dp, vertical = 15.dp),

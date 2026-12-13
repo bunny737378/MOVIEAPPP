@@ -33,9 +33,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import com.lagradost.cloudstream3.network.CloudflareSession
-import com.lagradost.cloudstream3.network.CloudflareVerifier
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.provider.controller.ProviderController
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -51,19 +50,19 @@ import kotlin.math.roundToInt
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun CloudflareVerifyDialog() {
-    val targetUrl by CloudflareVerifier.pendingVerificationUrl.collectAsState()
+    val targetUrl by ProviderController.cloudflarePendingUrl.collectAsState()
     val url = targetUrl ?: return
 
     var userConfirmedOpen by remember(url) { mutableStateOf(false) }
     var solvedTriggered by remember(url) { mutableStateOf(false) }
     var pageSettled by remember(url) { mutableStateOf(false) }
 
-    val host = remember(url) { CloudflareSession.hostOf(url) ?: url }
+    val host = remember(url) { ProviderController.cloudflareHostOf(url) ?: url }
 
     // Stage 1: Confirmation Popup before opening the floating WebView
     if (!userConfirmedOpen) {
         AlertDialog(
-            onDismissRequest = { CloudflareVerifier.dismissVerification() },
+            onDismissRequest = { ProviderController.dismissCloudflareVerification() },
             containerColor = AppColors.Surface,
             titleContentColor = AppColors.TextPrimary,
             textContentColor = AppColors.TextSecondary,
@@ -91,7 +90,7 @@ fun CloudflareVerifyDialog() {
                 }
             },
             dismissButton = {
-                TextButton(onClick = { CloudflareVerifier.dismissVerification() }) {
+                TextButton(onClick = { ProviderController.dismissCloudflareVerification() }) {
                     Text("Cancel", color = AppColors.TextSecondary, fontWeight = FontWeight.SemiBold)
                 }
             },
@@ -115,10 +114,10 @@ fun CloudflareVerifyDialog() {
     LaunchedEffect(url, userConfirmedOpen) {
         while (!solvedTriggered) {
             delay(400)
-            val hasClearance = !CloudflareVerifier.clearanceFor(url).isNullOrBlank()
+            val hasClearance = !ProviderController.cloudflareClearanceFor(url).isNullOrBlank()
             if (hasClearance && pageSettled) {
                 solvedTriggered = true
-                CloudflareVerifier.onInteractiveSolved(url)
+                ProviderController.onCloudflareSolved(url)
                 AppToastManager.showSuccess("Verified — retrying")
                 break
             }
@@ -258,7 +257,7 @@ fun CloudflareVerifyDialog() {
 
                 // Close
                 IconButton(
-                    onClick = { CloudflareVerifier.dismissVerification() },
+                    onClick = { ProviderController.dismissCloudflareVerification() },
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
@@ -290,7 +289,7 @@ fun CloudflareVerifyDialog() {
                                 settings.builtInZoomControls = true
                                 settings.displayZoomControls = false
                                 settings.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-                                settings.userAgentString = CloudflareSession.effectiveUserAgent()
+                                settings.userAgentString = ProviderController.cloudflareUserAgent()
 
                                 runCatching {
                                     val cm = CookieManager.getInstance()
@@ -302,11 +301,11 @@ fun CloudflareVerifyDialog() {
                                     override fun onPageFinished(view: WebView?, finishedUrl: String?) {
                                         runCatching { CookieManager.getInstance().flush() }
                                         val title = runCatching { view?.title }.getOrNull()
-                                        if (!CloudflareVerifier.isChallengeTitle(title)) {
+                                        if (!ProviderController.isCloudflareChallengeTitle(title)) {
                                             pageSettled = true
-                                            if (!CloudflareVerifier.clearanceFor(url).isNullOrBlank() && !solvedTriggered) {
+                                            if (!ProviderController.cloudflareClearanceFor(url).isNullOrBlank() && !solvedTriggered) {
                                                 solvedTriggered = true
-                                                CloudflareVerifier.onInteractiveSolved(url)
+                                                ProviderController.onCloudflareSolved(url)
                                                 AppToastManager.showSuccess("Verified — retrying")
                                             }
                                         }

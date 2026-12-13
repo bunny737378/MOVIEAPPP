@@ -1,14 +1,15 @@
 package com.xtsream.app.ui.theme
 
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 
-/**
- * Refined neutral dark charcoal-grey palette inspired by YouTube Dark, Metrolist, and CloudStream —
- * softer than pitch OLED black, zero generic blue-slate cast or glassmorphism.
- */
 object AppColors {
     val Background = Color(0xFF121215)
     val Surface = Color(0xFF1A1A1F)
@@ -23,7 +24,6 @@ object AppColors {
     val OnPrimary = Color(0xFF121215)
     val Accent = Color(0xFFD92632)
 
-    // Poster cutout badge accents (high-contrast, balanced)
     val Gold = Color(0xFFF5BE18)
     val OnGold = Color(0xFF161209)
     val SubPill = Color(0xFFF5F5F7)
@@ -59,8 +59,20 @@ private val NativeDarkScheme = darkColorScheme(
 
 @Composable
 fun MovieAppTheme(content: @Composable () -> Unit) {
-    MaterialTheme(
-        colorScheme = NativeDarkScheme,
-        content = content
-    )
+    val context = LocalContext.current
+    val fontFamily = remember(context) { createAppFontFamily(context.assets) }
+    val typography = remember(fontFamily) { buildAppTypography(fontFamily) }
+
+    CompositionLocalProvider(LocalAppFontFamily provides fontFamily) {
+        MaterialTheme(
+            colorScheme = NativeDarkScheme,
+            typography = typography
+        ) {
+            ProvideTextStyle(
+                value = LocalTextStyle.current.copy(fontFamily = fontFamily)
+            ) {
+                content()
+            }
+        }
+    }
 }

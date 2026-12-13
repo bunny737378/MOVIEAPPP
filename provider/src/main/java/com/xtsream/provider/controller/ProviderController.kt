@@ -1,0 +1,810 @@
+package com.xtsream.provider.controller
+
+import android.app.Activity
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import com.lagradost.cloudstream3.CommonActivity
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageData
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.network.CloudflareSession
+import com.lagradost.cloudstream3.network.CloudflareVerifier
+import com.lagradost.cloudstream3.plugins.SitePlugin
+import com.lagradost.cloudstream3.ui.settings.extensions.RepositoryData
+import com.lagradost.cloudstream3.utils.ExtractorLink
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
+import com.lagradost.cloudstream3.utils.Qualities
+import com.xtsream.provider.data.AddSourceOutcome
+import com.xtsream.provider.data.HomeLoadResult
+import com.xtsream.provider.data.HomeSection
+import com.xtsream.provider.data.InstalledPluginInfo
+import com.xtsream.provider.data.MainPageRef
+import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.MetaEpisodeItem
+import com.xtsream.provider.data.MetaUiData
+import com.xtsream.provider.data.PageLoadResult
+import com.xtsream.provider.data.ProviderInfo
+import com.xtsream.provider.data.ProviderSearchGroup
+import com.xtsream.provider.data.RepoInfo
+import com.xtsream.provider.data.SitePluginInfo
+import com.xtsream.provider.data.StreamServerItem
+import com.xtsream.provider.data.StremioAddonInfo
+import com.xtsream.provider.data.TmdbSuggestion
+import com.xtsream.provider.data.TmdbSuggestionsApi
+import com.xtsream.provider.data.toMainPageRef
+import com.xtsream.provider.data.toMediaCardItem
+import com.xtsream.provider.data.toMetaUiData
+import com.xtsream.provider.engine.AddSourceResult
+import com.xtsream.provider.engine.ExtensionController
+import com.xtsream.provider.engine.InstalledExtensionInfo
+import com.xtsream.provider.engine.PluginIconCache
+import com.xtsream.provider.engine.ProviderEntry
+import com.xtsream.provider.engine.abbreviateProviderName
+import com.xtsream.provider.stremio.StremioAddonRecord
+import com.xtsream.provider.stremio.StremioClient
+import com.xtsream.provider.stremio.StremioMainApiAdapter
+import com.xtsream.provider.stremio.StremioRepository
+import com.xtsream.provider.stremio.StremioStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.util.Collections
+import javax.net.ssl.SSLHandshakeException
+
+/**
+ * Single authoritative entry point between `:app` and `:provider`.
+ * All provider setup, extension engine state, network calls, parsing, and Stremio/CloudStream execution
+ * live behind this controller so `:app` interacts only with clean domain models.
+ */
+object ProviderController {
+    private const val TAG = "ProviderController"
+    const val DNS_PREF_KEY = "dns_pref"
+
+    private val facadeScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    val isBooting: StateFlow<Boolean>
+        get() = ExtensionController.isBooting
+
+    val loadingRepos: StateFlow<Set<String>>
+        get() = ExtensionController.loadingRepos
+
+    val isPreloadingRepos: StateFlow<Boolean>
+        get() = ExtensionController.isPreloadingRepos
+
+    val installingKeys: StateFlow<Set<String>>
+        get() = ExtensionController.installingKeys
+
+    val cloudflarePendingUrl: StateFlow<String?>
+        get() = CloudflareVerifier.pendingVerificationUrl
+
+    val cloudflareVerificationCounter: StateFlow<Long>
+        get() = CloudflareVerifier.verificationCompleteCounter
+
+    val repositories: StateFlow<List<RepoInfo>> = ExtensionController.repositories
+        .map { list -> list.map { it.toRepoInfo() } }
+        .stateIn(facadeScope, SharingStarted.Eagerly, emptyList())
+
+    val repoPlugins: StateFlow<Map<String, List<SitePluginInfo>>> = ExtensionController.repoPlugins
+        .map { map ->
+            map.mapValues { (repoUrl, plugins) ->
+                plugins.map { it.toSitePluginInfo(repoUrl) }
+            }
+        }
+        .stateIn(facadeScope, SharingStarted.Eagerly, emptyMap())
+
+    val loadedProviders: StateFlow<List<ProviderInfo>> = ExtensionController.loadedProviders
+        .map { list -> list.map { it.toProviderInfo() } }
+        .stateIn(facadeScope, SharingStarted.Eagerly, emptyList())
+
+    val activeProvider: StateFlow<ProviderInfo?> = ExtensionController.activeProvider
+        .map { it?.toProviderInfo() }
+        .stateIn(facadeScope, SharingStarted.Eagerly, null)
+
+    val installedPlugins: StateFlow<List<InstalledPluginInfo>> = ExtensionController.installedPlugins
+        .map { list -> list.map { it.toInstalledPluginInfo() } }
+        .stateIn(facadeScope, SharingStarted.Eagerly, emptyList())
+
+    val stremioAddons: StateFlow<List<StremioAddonInfo>> = ExtensionController.stremioAddons
+        .map { list -> list.map { it.toStremioAddonInfo() } }
+        .stateIn(facadeScope, SharingStarted.Eagerly, emptyList())
+
+    fun attachActivity(activity: Activity) {
+        runCatching { CommonActivity.setActivityInstance(activity) }
+    }
+
+    fun detachActivity(activity: Activity) {
+        runCatching {
+            if (CommonActivity.activity === activity) {
+                CommonActivity.setActivityInstance(null)
+            }
+        }
+    }
+
+    fun shouldAllowPluginDialogNow(): Boolean =
+        System.currentTimeMillis() <= ExtensionController.pluginSettingsAllowedUntilMs
+
+    suspend fun initialize(context: Context) {
+        ExtensionController.initialize(context)
+    }
+
+    fun reinitNetworkClients(context: Context) {
+        ExtensionController.reinitNetworkClients(context)
+    }
+
+    fun clearHttpCache(context: Context): Long =
+        ExtensionController.clearHttpCache(context)
+
+    fun selectProvider(providerKey: String) {
+        val entry = ExtensionController.getProviderByKey(providerKey) ?: return
+        ExtensionController.selectProvider(entry)
+    }
+
+    fun getProviderByKey(providerKey: String?): ProviderInfo? =
+        ExtensionController.getProviderByKey(providerKey)?.toProviderInfo()
+
+    fun isPluginInstalled(repoUrl: String, internalName: String, pluginUrl: String): Boolean =
+        ExtensionController.isPluginInstalled(repoUrl, internalName, pluginUrl)
+
+    fun installedVersion(repoUrl: String, internalName: String, pluginUrl: String): Int? =
+        ExtensionController.installedVersion(repoUrl, internalName, pluginUrl)
+
+    suspend fun preloadAllRepositories(force: Boolean = false) {
+        ExtensionController.preloadAllRepositories(force = force)
+    }
+
+    suspend fun addSourceFromInput(context: Context, rawInput: String): Result<AddSourceOutcome> {
+        return ExtensionController.addSourceFromInput(context, rawInput).map { res ->
+            when (res) {
+                is AddSourceResult.RepositoryAdded -> AddSourceOutcome.RepositoryAdded(
+                    repository = res.repository.toRepoInfo(),
+                    plugins = res.plugins.map { it.toSitePluginInfo(res.repository.url) },
+                    addedChildRepos = res.addedChildRepos,
+                    isMetaRepoSynced = res.isMetaRepoSynced
+                )
+                is AddSourceResult.DirectPluginInstalled -> AddSourceOutcome.DirectPluginInstalled(
+                    pluginName = res.pluginName,
+                    addedApis = res.addedApis,
+                    addedRepos = res.addedRepos,
+                    wasUpdate = res.wasUpdate
+                )
+            }
+        }
+    }
+
+    suspend fun loadRepositoryPlugins(repoUrl: String, force: Boolean = false): Result<List<SitePluginInfo>> {
+        val repoData = ExtensionController.repositories.value.firstOrNull { it.url == repoUrl }
+            ?: RepositoryData(iconUrl = null, name = repoUrl.substringAfterLast('/'), url = repoUrl)
+        return ExtensionController.loadRepositoryPlugins(repoData, force = force)
+            .map { list -> list.map { it.toSitePluginInfo(repoUrl) } }
+    }
+
+    suspend fun installPlugin(context: Context, plugin: SitePluginInfo): Result<String> {
+        val sitePlugin = ExtensionController.repoPlugins.value[plugin.repoUrl]
+            ?.firstOrNull { it.internalName == plugin.internalName && it.url == plugin.url }
+            ?: SitePlugin(
+                url = plugin.url,
+                status = plugin.status,
+                version = plugin.version,
+                apiVersion = 1,
+                name = plugin.name,
+                internalName = plugin.internalName,
+                authors = emptyList(),
+                description = plugin.description,
+                repositoryUrl = plugin.repoUrl,
+                language = plugin.language,
+                iconUrl = plugin.iconUrl,
+                tvTypes = plugin.tvTypes,
+                fileSize = null,
+                fileHash = null
+            )
+        return ExtensionController.installPlugin(context, plugin.repoUrl, sitePlugin)
+    }
+
+    suspend fun uninstallPlugin(filePath: String): Result<Unit> =
+        ExtensionController.uninstallPlugin(filePath)
+
+    suspend fun uninstallPlugin(context: Context, repoUrl: String, internalName: String): Result<Unit> =
+        ExtensionController.uninstallPlugin(context, repoUrl, internalName)
+
+    suspend fun removeRepository(context: Context, repoUrl: String): Result<Unit> =
+        ExtensionController.removeRepository(context, repoUrl)
+
+    fun openPluginSettings(context: Context, filePath: String): Result<Unit> =
+        ExtensionController.openPluginSettings(context, filePath)
+
+    suspend fun addStremioAddon(context: Context, rawUrl: String): Result<StremioAddonInfo> =
+        ExtensionController.addStremioAddon(context, rawUrl).map { it.toStremioAddonInfo() }
+
+    suspend fun refreshStremioAddon(context: Context, manifestUrl: String): Result<StremioAddonInfo> =
+        ExtensionController.refreshStremioAddon(context, manifestUrl).map { it.toStremioAddonInfo() }
+
+    fun toggleStremioAddon(context: Context, manifestUrl: String): Boolean =
+        ExtensionController.toggleStremioAddon(context, manifestUrl)
+
+    fun removeStremioAddon(context: Context, manifestUrl: String) {
+        ExtensionController.removeStremioAddon(context, manifestUrl)
+    }
+
+    fun normalizeStremioManifestUrl(rawUrl: String): String? =
+        StremioClient.normalizeManifestUrl(rawUrl)
+
+    fun configureStremioUrlFromRawInput(rawUrl: String): String? =
+        StremioClient.configureUrlFromRawInput(rawUrl)
+
+    fun getCachedIconPath(context: Context, url: String?): String? =
+        PluginIconCache.getCachedIconFile(context, url)?.absolutePath
+
+    fun abbreviateName(name: String): String = abbreviateProviderName(name)
+
+    // ==================== CLOUDFLARE FACADE ====================
+
+    fun cloudflareHostOf(url: String): String? = CloudflareSession.hostOf(url)
+
+    fun cloudflareClearanceFor(url: String): String? = CloudflareVerifier.clearanceFor(url)
+
+    fun cloudflareUserAgent(): String = CloudflareSession.effectiveUserAgent()
+
+    fun isCloudflareChallengeTitle(title: String?): Boolean = CloudflareVerifier.isChallengeTitle(title)
+
+    fun onCloudflareSolved(url: String) = CloudflareVerifier.onInteractiveSolved(url)
+
+    fun dismissCloudflareVerification() = CloudflareVerifier.dismissVerification()
+
+    // ==================== HOME / CATALOG API ====================
+
+    suspend fun loadHomePageBatched(
+        providerKey: String,
+        onBatchLoaded: suspend (HomeLoadResult) -> Unit
+    ): HomeLoadResult = withContext(Dispatchers.IO) {
+        val entry = ExtensionController.getProviderByKey(providerKey)
+            ?: return@withContext HomeLoadResult(
+                featuredItems = emptyList(),
+                sections = emptyList(),
+                errorMessage = "Provider is not loaded."
+            )
+        val api = entry.api
+        if (!api.hasMainPage) {
+            return@withContext HomeLoadResult(
+                featuredItems = emptyList(),
+                sections = emptyList(),
+                errorMessage = "${entry.shortDisplayName} does not expose a home feed. Try searching instead."
+            )
+        }
+
+        val pages: List<MainPageData> = api.mainPage.ifEmpty {
+            listOf(MainPageData(name = "Featured", data = "", horizontalImages = false))
+        }
+
+        val fetchedSections = mutableListOf<HomeSection>()
+        var lastError: String? = null
+
+        for (batch in pages.chunked(3)) {
+            val batchResults = coroutineScope {
+                batch.map { pageData ->
+                    async {
+                        try {
+                            val req = MainPageRequest(
+                                name = pageData.name,
+                                data = pageData.data,
+                                horizontalImages = pageData.horizontalImages
+                            )
+                            val response = withTimeoutOrNull(45_000L) {
+                                api.getMainPage(1, req)
+                            }
+                            if (response != null) {
+                                response.items.mapNotNull { homeList ->
+                                    val items = homeList.list.map {
+                                        it.toMediaCardItem(
+                                            isHorizontal = homeList.isHorizontalImages || pageData.horizontalImages,
+                                            apiKey = entry.key
+                                        )
+                                    }.distinctBy { it.url }
+                                    if (items.isEmpty()) null else HomeSection(
+                                        id = "${entry.key}_${pageData.name}_${homeList.name}",
+                                        title = homeList.name.ifBlank { pageData.name.ifBlank { "Featured" } },
+                                        items = items,
+                                        isHorizontal = homeList.isHorizontalImages || pageData.horizontalImages,
+                                        mainPageRef = pageData.toMainPageRef(),
+                                        hasNext = response.hasNext
+                                    )
+                                }
+                            } else {
+                                emptyList()
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (t: Throwable) {
+                            Log.w(TAG, "Page load failed for ${entry.displayName}/${pageData.name}", t)
+                            lastError = formatFriendlyError(t, entry.shortDisplayName)
+                            emptyList()
+                        }
+                    }
+                }.awaitAll().flatten()
+            }
+
+            if (batchResults.isNotEmpty()) {
+                fetchedSections.addAll(batchResults)
+                val deduped = fetchedSections.distinctBy { it.title }
+                val featured = deduped.firstOrNull()?.items?.take(7).orEmpty()
+                onBatchLoaded(
+                    HomeLoadResult(
+                        featuredItems = featured,
+                        sections = deduped,
+                        errorMessage = null
+                    )
+                )
+            }
+        }
+
+        val finalSections = fetchedSections.distinctBy { it.title }
+        val finalFeatured = finalSections.firstOrNull()?.items?.take(7).orEmpty()
+        HomeLoadResult(
+            featuredItems = finalFeatured,
+            sections = finalSections,
+            errorMessage = if (finalSections.isEmpty()) {
+                lastError ?: "No titles returned by ${entry.shortDisplayName}. Tap Retry or switch providers."
+            } else null
+        )
+    }
+
+    suspend fun loadHomeCategoryPage(
+        apiKey: String,
+        apiName: String,
+        mainPageRef: MainPageRef,
+        page: Int
+    ): PageLoadResult = withContext(Dispatchers.IO) {
+        val api = ExtensionController.resolveApi(apiKey, apiName)
+            ?: return@withContext PageLoadResult(emptyList(), hasNext = false)
+        val req = MainPageRequest(
+            name = mainPageRef.name,
+            data = mainPageRef.data,
+            horizontalImages = mainPageRef.horizontalImages
+        )
+        val resp = withTimeoutOrNull(35_000L) { api.getMainPage(page, req) }
+        val newItems = resp?.items?.flatMap { hl ->
+            hl.list.map {
+                it.toMediaCardItem(isHorizontal = hl.isHorizontalImages, apiKey = apiKey)
+            }
+        }.orEmpty()
+        PageLoadResult(
+            items = newItems,
+            hasNext = resp?.hasNext == true && newItems.isNotEmpty()
+        )
+    }
+
+    // ==================== SEARCH & SUGGESTIONS API ====================
+
+    suspend fun suggestTmdb(query: String, limit: Int = 8): List<TmdbSuggestion> =
+        TmdbSuggestionsApi.suggest(query, limit)
+
+    fun supportsQuickSearch(providerKey: String?): Boolean {
+        val entry = ExtensionController.getProviderByKey(providerKey) ?: return false
+        return entry.api.hasQuickSearch
+    }
+
+    suspend fun quickSearch(providerKey: String, query: String): List<MediaCardItem> =
+        withContext(Dispatchers.IO) {
+            val entry = ExtensionController.getProviderByKey(providerKey) ?: return@withContext emptyList()
+            if (!entry.api.hasQuickSearch) return@withContext emptyList()
+            val res = withTimeoutOrNull(12_000L) { entry.api.quickSearch(query) }
+            res.orEmpty()
+                .map { it.toMediaCardItem(apiKey = entry.key) }
+                .distinctBy { it.url }
+                .take(8)
+        }
+
+    suspend fun searchProvider(
+        apiKey: String?,
+        apiName: String?,
+        query: String,
+        page: Int
+    ): PageLoadResult = withContext(Dispatchers.IO) {
+        val entry = ExtensionController.resolveProvider(apiKey, apiName)
+        val api = entry?.api ?: ExtensionController.resolveApi(apiKey, apiName)
+            ?: return@withContext PageLoadResult(emptyList(), hasNext = false)
+        val resolvedKey = entry?.key ?: apiKey.orEmpty()
+        val resp = withTimeoutOrNull(45_000L) { api.search(query, page) }
+        val items = resp?.items
+            ?.map { it.toMediaCardItem(apiKey = resolvedKey) }
+            ?.distinctBy { it.url }
+            .orEmpty()
+        PageLoadResult(
+            items = items,
+            hasNext = resp?.hasNext == true && items.isNotEmpty()
+        )
+    }
+
+    suspend fun searchAllProvidersRealtime(
+        query: String,
+        onGroupFound: suspend (ProviderSearchGroup) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val providers = ExtensionController.loadedProviders.value
+        if (providers.isEmpty()) return@withContext
+
+        coroutineScope {
+            providers.map { entry ->
+                async(Dispatchers.IO) {
+                    try {
+                        val respList = withTimeoutOrNull(35_000L) {
+                            entry.api.search(query, 1)
+                        }
+                        val items = respList?.items
+                            ?.map { it.toMediaCardItem(apiKey = entry.key) }
+                            ?.distinctBy { it.url }
+                            .orEmpty()
+                        if (items.isNotEmpty()) {
+                            onGroupFound(
+                                ProviderSearchGroup(
+                                    providerKey = entry.key,
+                                    displayName = entry.shortDisplayName,
+                                    apiName = entry.api.name,
+                                    items = items,
+                                    hasMore = respList?.hasNext == true
+                                )
+                            )
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        Log.w(TAG, "Global search error on ${entry.displayName}", t)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    // ==================== META & STREAMS API ====================
+
+    suspend fun loadMeta(item: MediaCardItem): MetaUiData = withContext(Dispatchers.IO) {
+        val entry = ExtensionController.resolveProvider(item.apiKey, item.apiName)
+        val api = entry?.api ?: ExtensionController.resolveApi(item.apiKey, item.apiName)
+            ?: throw IllegalStateException("Provider \"${abbreviateProviderName(item.apiName)}\" is not loaded. Check Providers tab.")
+
+        val shortName = entry?.shortDisplayName ?: abbreviateProviderName(api.name)
+        val response = withTimeoutOrNull(45_000L) {
+            api.load(item.url)
+        } ?: throw IllegalStateException("$shortName timed out or returned empty details. Tap Retry to try again.")
+
+        val resolvedKey = entry?.key ?: ExtensionController.providerKeyOf(api)
+        response.toMetaUiData(
+            apiKey = resolvedKey,
+            sourceDisplayName = shortName
+        )
+    }
+
+    suspend fun loadStreamsRealtime(
+        meta: MetaUiData,
+        episode: MetaEpisodeItem?,
+        onServerFound: suspend (StreamServerItem) -> Unit,
+        onSubtitleCountUpdated: suspend (Int) -> Unit
+    ) = withContext(Dispatchers.IO) {
+        val api = ExtensionController.resolveApi(meta.apiKey, meta.apiName)
+            ?: throw IllegalStateException("Provider is not loaded.")
+
+        if (api is StremioMainApiAdapter) {
+            loadStremioStreamsRealtime(
+                adapter = api,
+                meta = meta,
+                episode = episode,
+                onServerFound = onServerFound,
+                onSubtitleCountUpdated = onSubtitleCountUpdated
+            )
+        } else {
+            loadCloudStreamLinksRealtime(
+                api = api,
+                meta = meta,
+                episode = episode,
+                onServerFound = onServerFound,
+                onSubtitleCountUpdated = onSubtitleCountUpdated
+            )
+        }
+    }
+
+    private suspend fun loadStremioStreamsRealtime(
+        adapter: StremioMainApiAdapter,
+        meta: MetaUiData,
+        episode: MetaEpisodeItem?,
+        onServerFound: suspend (StreamServerItem) -> Unit,
+        onSubtitleCountUpdated: suspend (Int) -> Unit
+    ) {
+        val parsed = parseStremioUrl(meta.url)
+        val stremioType = parsed?.first ?: if (meta.isMovieLike) "movie" else "series"
+        val fallbackItemId = parsed?.second ?: meta.movieDataUrl.orEmpty()
+        val videoId = episode?.data?.takeIf { it.isNotBlank() } ?: fallbackItemId
+        if (videoId.isBlank()) return
+
+        val enabledAddons = StremioRepository.getEnabledAddons()
+        coroutineScope {
+            val subDeferred = async(Dispatchers.IO) {
+                runCatching {
+                    StremioClient.fetchSubtitlesCount(
+                        allEnabledAddons = enabledAddons,
+                        type = stremioType,
+                        videoId = videoId
+                    )
+                }.getOrDefault(0)
+            }
+
+            StremioClient.fetchStreamsRealtime(
+                preferredAddon = adapter.addon,
+                allEnabledAddons = enabledAddons,
+                type = stremioType,
+                videoId = videoId,
+                onAddonStreams = { _, batch ->
+                    batch.mapNotNull { it.toStreamServerItem() }.forEach { server ->
+                        onServerFound(server)
+                    }
+                }
+            )
+
+            val addonSubsCount = subDeferred.await()
+            if (addonSubsCount > 0) {
+                onSubtitleCountUpdated(addonSubsCount)
+            }
+        }
+    }
+
+    private suspend fun loadCloudStreamLinksRealtime(
+        api: MainAPI,
+        meta: MetaUiData,
+        episode: MetaEpisodeItem?,
+        onServerFound: suspend (StreamServerItem) -> Unit,
+        onSubtitleCountUpdated: suspend (Int) -> Unit
+    ) {
+        val targets: List<Pair<String, String?>> = if (episode != null) {
+            val subUrl = episode.subData?.trim()?.takeIf { it.isNotBlank() }
+            val dubUrl = episode.dubData?.trim()?.takeIf { it.isNotBlank() }
+            when {
+                subUrl != null && dubUrl != null && subUrl != dubUrl ->
+                    listOf(subUrl to "Sub", dubUrl to "Dub")
+                subUrl != null ->
+                    listOf(subUrl to if (episode.hasSub) "Sub" else null)
+                dubUrl != null ->
+                    listOf(dubUrl to if (episode.hasDub) "Dub" else null)
+                else ->
+                    listOf(
+                        episode.data to when {
+                            episode.hasSub && !episode.hasDub -> "Sub"
+                            episode.hasDub && !episode.hasSub -> "Dub"
+                            else -> null
+                        }
+                    )
+            }
+        } else {
+            val movieData = meta.movieDataUrl?.takeIf { it.isNotBlank() } ?: meta.url
+            listOf(movieData to null)
+        }
+
+        val uniqueSubs = Collections.synchronizedSet(HashSet<String>())
+
+        coroutineScope {
+            targets.map { (targetData, audioTag) ->
+                async(Dispatchers.IO) {
+                    if (targetData.isBlank()) return@async
+                    withTimeoutOrNull(45_000L) {
+                        runCatching {
+                            api.loadLinks(
+                                data = targetData,
+                                isCasting = false,
+                                subtitleCallback = { subFile ->
+                                    if (uniqueSubs.add("${subFile.url}::${subFile.lang}")) {
+                                        val count = uniqueSubs.size
+                                        kotlinx.coroutines.runBlocking {
+                                            onSubtitleCountUpdated(count)
+                                        }
+                                    }
+                                },
+                                callback = { link ->
+                                    val item = link.toStreamServerItem(audioTag, uniqueSubs.size)
+                                    if (item != null) {
+                                        kotlinx.coroutines.runBlocking {
+                                            onServerFound(item)
+                                        }
+                                    }
+                                }
+                            )
+                        }.onFailure { err ->
+                            if (err is CancellationException) throw err
+                            Log.w(TAG, "loadLinks error for $targetData", err)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private fun ExtractorLink.toStreamServerItem(audioTag: String?, currentSubs: Int): StreamServerItem? {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isBlank()) return null
+        val qLabel = Qualities.getStringByInt(quality).ifBlank {
+            extractQualityFromText("$name $source") ?: ""
+        }
+        val typeLabel = when (type) {
+            ExtractorLinkType.M3U8 -> "HLS"
+            ExtractorLinkType.DASH -> "DASH"
+            ExtractorLinkType.TORRENT, ExtractorLinkType.MAGNET -> "TORRENT"
+            ExtractorLinkType.VIDEO -> "MP4"
+            else -> if (cleanUrl.contains(".m3u8", ignoreCase = true)) "HLS" else "VIDEO"
+        }
+        val cleanName = name.trim().ifBlank { source.trim().ifBlank { "Server" } }
+        val cleanSource = source.trim().ifBlank { cleanName }
+        val hostInfo = runCatching { Uri.parse(cleanUrl).host }.getOrNull()?.removePrefix("www.")
+        val extra = if (!cleanSource.equals(cleanName, ignoreCase = true)) {
+            listOfNotNull(cleanSource, hostInfo).joinToString(" • ")
+        } else {
+            hostInfo
+        }
+        val resolvedAudio = audioTag ?: detectAudioTag("$cleanName $cleanSource")
+        return StreamServerItem(
+            id = "${cleanUrl}_${cleanName}_${resolvedAudio.orEmpty()}",
+            name = cleanName,
+            source = cleanSource,
+            url = cleanUrl,
+            qualityLabel = qLabel,
+            audioTag = resolvedAudio,
+            typeBadge = typeLabel,
+            extraInfo = extra,
+            subtitleCount = currentSubs
+        )
+    }
+
+    private fun StremioStream.toStreamServerItem(): StreamServerItem? {
+        val link = resolvedLink.trim()
+        if (link.isBlank()) return null
+        val rawTitle = (title ?: description ?: filename).orEmpty().trim()
+        val rawName = name?.trim().orEmpty()
+        val combinedText = "$rawName $rawTitle"
+        val qLabel = extractQualityFromText(combinedText).orEmpty()
+        val typeBadge = when {
+            !infoHash.isNullOrBlank() -> "TORRENT"
+            link.contains(".m3u8", ignoreCase = true) -> "HLS"
+            link.contains(".mpd", ignoreCase = true) -> "DASH"
+            !externalUrl.isNullOrBlank() -> "WEB"
+            else -> "DIRECT"
+        }
+        val displayTitle = rawName.replace('\n', ' ').trim().ifBlank { addonName }
+        val extra = rawTitle.replace("\n", " • ").trim().takeIf { it.isNotBlank() && it != displayTitle }
+        return StreamServerItem(
+            id = "${addonName}_${link}_${fileIdx ?: 0}",
+            name = displayTitle,
+            source = abbreviateProviderName(addonName),
+            url = link,
+            qualityLabel = qLabel,
+            audioTag = detectAudioTag(combinedText),
+            typeBadge = typeBadge,
+            extraInfo = extra,
+            subtitleCount = subtitlesCount
+        )
+    }
+
+    private fun detectAudioTag(text: String): String? {
+        val lower = text.lowercase()
+        return when {
+            Regex("\\bdub(bed)?\\b").containsMatchIn(lower) -> "Dub"
+            Regex("\\bsub(bed)?\\b").containsMatchIn(lower) -> "Sub"
+            else -> null
+        }
+    }
+
+    private fun extractQualityFromText(text: String): String? {
+        val lower = text.lowercase()
+        return when {
+            lower.contains("2160p") || Regex("\\b4k\\b").containsMatchIn(lower) || lower.contains("uhd") -> "4K"
+            lower.contains("1440p") -> "1440p"
+            lower.contains("1080p") || lower.contains("fhd") -> "1080p"
+            lower.contains("720p") -> "720p"
+            lower.contains("480p") -> "480p"
+            lower.contains("360p") -> "360p"
+            else -> null
+        }
+    }
+
+    private fun parseStremioUrl(url: String): Pair<String, String>? {
+        val schemeIdx = url.indexOf("stremio://", ignoreCase = true)
+        if (schemeIdx < 0) return null
+        val remainder = url.substring(schemeIdx + "stremio://".length)
+        val firstSlash = remainder.indexOf('/')
+        if (firstSlash < 0) return null
+        val afterAddon = remainder.substring(firstSlash + 1)
+        val secondSlash = afterAddon.indexOf('/')
+        if (secondSlash < 0) return null
+        val type = afterAddon.substring(0, secondSlash).trim()
+        val id = afterAddon.substring(secondSlash + 1).trim()
+        if (type.isBlank() || id.isBlank()) return null
+        return type to id
+    }
+
+    // ==================== MAPPERS & ERRORS ====================
+
+    fun formatFriendlyError(t: Throwable, sourceName: String): String {
+        return when (t) {
+            is SocketTimeoutException -> "Connection timed out while contacting $sourceName. Tap Retry."
+            is UnknownHostException -> "Cannot reach $sourceName. Check your internet or try changing DoH DNS in Settings."
+            is SSLHandshakeException -> "SSL error connecting to $sourceName. Try switching DNS in Settings."
+            else -> {
+                val raw = t.message?.trim().orEmpty()
+                if (raw.isBlank() || raw.contains("Coroutine", ignoreCase = true) || raw.contains("cancelled", ignoreCase = true)) {
+                    "Connection interrupted while loading from $sourceName. Tap Retry."
+                } else {
+                    raw
+                }
+            }
+        }
+    }
+
+    private fun ProviderEntry.toProviderInfo(): ProviderInfo = ProviderInfo(
+        key = key,
+        apiName = api.name,
+        lang = api.lang,
+        sourceLabel = sourceLabel,
+        displayName = displayName,
+        shortDisplayName = shortDisplayName,
+        isDuplicateName = isDuplicateName,
+        isStremio = isStremio,
+        iconUrl = iconUrl,
+        sourcePlugin = api.sourcePlugin
+    )
+
+    private fun RepositoryData.toRepoInfo(): RepoInfo = RepoInfo(
+        name = name,
+        url = url,
+        iconUrl = iconUrl,
+        description = description
+    )
+
+    private fun SitePlugin.toSitePluginInfo(repoUrl: String): SitePluginInfo = SitePluginInfo(
+        internalName = internalName,
+        name = name,
+        url = url,
+        repoUrl = repoUrl,
+        version = version,
+        status = status,
+        language = language,
+        description = description,
+        tvTypes = tvTypes.orEmpty(),
+        iconUrl = iconUrl
+    )
+
+    private fun InstalledExtensionInfo.toInstalledPluginInfo(): InstalledPluginInfo = InstalledPluginInfo(
+        internalName = pluginData.internalName,
+        filePath = pluginData.filePath,
+        url = pluginData.url.orEmpty(),
+        isOnline = pluginData.isOnline,
+        version = pluginData.version,
+        sourceLabel = sourceLabel,
+        providedEntries = providedEntries.map { it.toProviderInfo() },
+        iconUrl = iconUrl,
+        cachedIconPath = cachedIconPath,
+        hasSettings = hasSettings
+    )
+
+    private fun StremioAddonRecord.toStremioAddonInfo(): StremioAddonInfo = StremioAddonInfo(
+        manifestUrl = manifestUrl,
+        baseUrl = baseUrl,
+        id = manifest.id,
+        name = manifest.name,
+        version = manifest.version,
+        description = manifest.description,
+        logo = manifest.logo,
+        enabled = enabled,
+        configurable = manifest.configurable,
+        configurationRequired = manifest.configurationRequired,
+        configureUrl = configureUrl,
+        resourceNames = manifest.resourceNames(),
+        catalogCount = manifest.catalogs.size,
+        catalogSummaries = manifest.catalogs.map { "${it.name} (${it.type})" }
+    )
+}
