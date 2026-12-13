@@ -1,8 +1,11 @@
 package com.xtsream.app
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.OpenableColumns
 import android.util.Log
 import androidx.activity.BackEventCompat
 import androidx.activity.SystemBarStyle
@@ -11,26 +14,24 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.fragment.app.DialogFragment
-import androidx.fragment.app.Fragment
-import androidx.fragment.app.FragmentManager
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,14 +42,26 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import coil3.SingletonImageLoader
+import coil3.memory.MemoryCache
+import com.xtsream.app.data.AppThemeStore
 import com.xtsream.app.data.BlurSettingsStore
+import com.xtsream.app.data.SubtitlePrefsStore
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppBottomBar
 import com.xtsream.app.ui.components.AppToastHost
 import com.xtsream.app.ui.components.CloudflareVerifyDialog
+import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.MainTab
 import com.xtsream.app.ui.components.glassBlurSource
 import com.xtsream.app.ui.components.rememberGlassBlurState
@@ -65,10 +78,15 @@ import com.xtsream.app.ui.theme.MovieAppTheme
 import com.xtsream.app.viewmodel.HomeViewModel
 import com.xtsream.app.viewmodel.SearchViewModel
 import com.xtsream.app.viewmodel.SeeAllSource
+import com.xtsream.player.engine.XtreamPlayerEngine
+import com.xtsream.player.model.PlaybackSource
+import com.xtsream.player.ui.PlayerPortraitMenuSheet
+import com.xtsream.player.ui.XtreamVideoPlayer
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 
 private sealed class AppOverlay(val id: Long = System.nanoTime()) {
     class SeeAll(val source: SeeAllSource) : AppOverlay()
@@ -93,30 +111,27 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    private val externalVideoSource = MutableStateFlow<PlaybackSource?>(null)
+
     private fun shouldBlockPluginFragment(fragment: Fragment): Boolean {
         val fqcn = fragment.javaClass.name
         val lower = fqcn.lowercase()
 
-        // Always block explicit donation / promotional / support dialogs regardless of timing
         if (blockedPromoDialogTokens.any { lower.contains(it) }) {
             return true
         }
 
-        // Only inspect fragments loaded from external plugin classloaders
         val isFromPluginClassLoader = fragment.javaClass.classLoader != MainActivity::class.java.classLoader
         if (!isFromPluginClassLoader) return false
 
-        // Always allow legitimate plugin settings & Cloudflare/WebView verification dialogs
         if (allowedPluginDialogTokens.any { lower.contains(it) }) {
             return false
         }
 
-        // Allow dialogs explicitly triggered right after clicking extension Settings icon
         if (ProviderController.shouldAllowPluginDialogNow()) {
             return false
         }
 
-        // Block unsolicited popup DialogFragments injected by plugins
         return fragment is DialogFragment
     }
 
@@ -149,7 +164,6 @@ class MainActivity : AppCompatActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
         )
 
-        // Intercept and block promotional / donation popups injected by CloudStream extensions
         supportFragmentManager.registerFragmentLifecycleCallbacks(
             object : FragmentManager.FragmentLifecycleCallbacks() {
                 override fun onFragmentPreAttached(fm: FragmentManager, f: Fragment, context: Context) {
@@ -170,15 +184,76 @@ class MainActivity : AppCompatActivity() {
         ProviderController.attachActivity(this)
         runCatching { WatchlistStore.init(applicationContext) }
         runCatching { BlurSettingsStore.init(applicationContext) }
+        runCatching { AppThemeStore.init(applicationContext) }
+        runCatching { SubtitlePrefsStore.init(applicationContext) }
+
+        handleViewVideoIntent(intent)
 
         setContent {
+            val localSource by externalVideoSource.collectAsState()
             MovieAppTheme {
+                val isLight = AppColors.IsLight
+                LaunchedEffect(isLight) {
+                    enableEdgeToEdge(
+                        statusBarStyle = if (isLight) {
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(Color.TRANSPARENT)
+                        },
+                        navigationBarStyle = if (isLight) {
+                            SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                        } else {
+                            SystemBarStyle.dark(Color.TRANSPARENT)
+                        }
+                    )
+                }
                 LaunchedEffect(Unit) {
                     runCatching { ProviderController.initialize(applicationContext) }
                 }
-                MovieAppRoot()
+                MovieAppRoot(
+                    localVideoSource = localSource,
+                    onCloseLocalVideo = { externalVideoSource.value = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleViewVideoIntent(intent)
+    }
+
+    private fun handleViewVideoIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_VIEW) return
+        val uri = intent.data ?: return
+        val title = resolveDisplayName(uri) ?: "Local Video"
+        val mime = intent.type?.takeIf { it.isNotBlank() } ?: contentResolver.getType(uri)
+        externalVideoSource.value = PlaybackSource(
+            id = "local::${System.nanoTime()}::$uri",
+            title = title,
+            episodeLabel = "Local File",
+            streamUrl = uri.toString(),
+            mimeType = mime,
+            qualityLabel = "Local",
+            typeBadge = "FILE",
+            isLocalFile = true
+        )
+    }
+
+    private fun resolveDisplayName(uri: Uri): String? {
+        runCatching {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        val name = cursor.getString(idx)
+                        if (!name.isNullOrBlank()) return name
+                    }
+                }
+            }
+        }
+        return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
     }
 
     override fun onDestroy() {
@@ -188,7 +263,11 @@ class MainActivity : AppCompatActivity() {
 }
 
 @Composable
-private fun MovieAppRoot() {
+private fun MovieAppRoot(
+    localVideoSource: PlaybackSource?,
+    onCloseLocalVideo: () -> Unit
+) {
+    val context = LocalContext.current
     val homeViewModel: HomeViewModel = viewModel()
     val searchViewModel: SearchViewModel = viewModel()
     val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
@@ -221,14 +300,39 @@ private fun MovieAppRoot() {
         overlayStack.add(AppOverlay.BlurSettings())
     }
 
-    // Real Android Predictive Back Gesture state for the top active overlay
     val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val closingOverlayIds = remember { mutableStateMapOf<Long, Boolean>() }
 
     fun popOverlayById(id: Long) {
         closingOverlayIds.remove(id)
+        val removedList = overlayStack.filter { it.id == id }
         overlayStack.removeAll { it.id == id }
+
+        // Smart automatic cache cleanup: evict Meta HTTP/memory caches only if item is no longer in stack
+        val remainingMetaUrls = overlayStack.filterIsInstance<AppOverlay.Meta>().map { it.item.url }.toSet()
+        val remainingPosterUrls = overlayStack.filterIsInstance<AppOverlay.Meta>().mapNotNull { it.item.posterUrl }.toSet()
+        val urlsToEvict = mutableListOf<String>()
+        val postersToEvict = mutableListOf<String>()
+        removedList.filterIsInstance<AppOverlay.Meta>().forEach { popped ->
+            if (!remainingMetaUrls.contains(popped.item.url)) {
+                urlsToEvict.add(popped.item.url)
+            }
+            popped.item.posterUrl?.let { pUrl ->
+                if (!remainingPosterUrls.contains(pUrl)) postersToEvict.add(pUrl)
+            }
+        }
+        if (urlsToEvict.isNotEmpty()) {
+            ProviderController.clearMetaItemCache(urlsToEvict)
+        }
+        if (postersToEvict.isNotEmpty()) {
+            runCatching {
+                val memCache = SingletonImageLoader.get(context).memoryCache
+                postersToEvict.forEach { url ->
+                    memCache?.remove(MemoryCache.Key(url))
+                }
+            }
+        }
     }
 
     fun requestAnimatedCloseTopOverlay() {
@@ -236,11 +340,11 @@ private fun MovieAppRoot() {
         closingOverlayIds[top.id] = true
     }
 
-    BackHandler(enabled = overlayStack.isEmpty() && selectedTab != MainTab.Home) {
+    BackHandler(enabled = localVideoSource == null && overlayStack.isEmpty() && selectedTab != MainTab.Home) {
         selectedTab = MainTab.Home
     }
 
-    PredictiveBackHandler(enabled = overlayStack.isNotEmpty()) { progressFlow: Flow<BackEventCompat> ->
+    PredictiveBackHandler(enabled = localVideoSource == null && overlayStack.isNotEmpty()) { progressFlow: Flow<BackEventCompat> ->
         var hadPredictiveEvents = false
         try {
             progressFlow.collect { backEvent ->
@@ -276,12 +380,13 @@ private fun MovieAppRoot() {
         val rootWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val rootHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        // Main Tabs Layer — all tabs render behind an overlaid frosted-glass AppBottomBar
+        // Main Tabs Layer — all tabs render behind a permanently mounted frosted-glass AppBottomBar
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .glassBlurSource(tabGlassState)
+                    .background(AppColors.Background)
             ) {
                 when (selectedTab) {
                     MainTab.Home -> HomeScreen(
@@ -343,24 +448,31 @@ private fun MovieAppRoot() {
                 }
             }
 
-            AnimatedVisibility(
-                visible = selectedTab != MainTab.Home || homeBarsVisible,
-                enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(200)) + fadeIn(tween(180)),
-                exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(200)) + fadeOut(tween(160)),
-                modifier = Modifier.align(Alignment.BottomCenter)
+            // Permanently composed Bottom Navigation Bar so GPU RenderEffect blur NEVER resets to 0 on scroll!
+            val showBottomBar = selectedTab != MainTab.Home || homeBarsVisible
+            val bottomBarProgress by animateFloatAsState(
+                targetValue = if (showBottomBar) 1f else 0f,
+                animationSpec = tween(220),
+                label = "bottom_bar_visibility"
+            )
+            val density = LocalDensity.current
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .graphicsLayer {
+                        alpha = bottomBarProgress
+                        translationY = with(density) { (110.dp * (1f - bottomBarProgress)).toPx() }
+                    }
             ) {
                 AppBottomBar(
                     selectedTab = selectedTab,
-                    onSelectTab = { selectedTab = it },
+                    onSelectTab = { if (bottomBarProgress > 0.2f) selectedTab = it },
                     glassState = tabGlassState,
                     blurRadiusDp = blurRadius
                 )
             }
         }
 
-        // Single stable keyed loop for ALL active overlays:
-        // Previously opened sub-pages stay at progress=1f in their EXACT composable slot,
-        // and closing uses ONLY live Android Predictive Back (no extra exit/hide animation!).
         overlayStack.forEachIndexed { index, overlay ->
             val isTop = index == overlayStack.lastIndex
             val isClosing = closingOverlayIds[overlay.id] == true
@@ -381,13 +493,160 @@ private fun MovieAppRoot() {
             }
         }
 
-        // Two-stage Cloudflare verification (Confirmation Popup -> Floating Resizable/Draggable Mini-Window)
+        // Direct File Manager "Open With" Local Video Player
+        if (localVideoSource != null) {
+            LocalVideoPlayerOverlay(
+                source = localVideoSource,
+                onClose = onCloseLocalVideo
+            )
+        }
+
         CloudflareVerifyDialog()
 
-        // Global Top Overlay Toast Notification Popup
         AppToastHost(
             modifier = Modifier.align(Alignment.TopCenter)
         )
+    }
+}
+
+@Composable
+private fun LocalVideoPlayerOverlay(
+    source: PlaybackSource,
+    onClose: () -> Unit
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
+    val subtitleStyle by SubtitlePrefsStore.subtitleStyle.collectAsState()
+    val playerGlassState = rememberGlassBlurState()
+
+    val playerEngine = remember {
+        XtreamPlayerEngine(context, ProviderController.playbackOkHttpClient())
+    }
+    var isFullscreen by remember(source.id) { mutableStateOf(true) }
+    var showPortraitMenu by remember(source.id) { mutableStateOf(false) }
+
+    LaunchedEffect(source.id) {
+        playerEngine.loadAndPrebuffer(source)
+    }
+
+    DisposableEffect(playerEngine) {
+        onDispose {
+            playerEngine.clearPlayerCaches()
+            playerEngine.release()
+            ProviderController.clearPlayerTempCaches(context)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, playerEngine) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                playerEngine.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    val state by playerEngine.uiState.collectAsState()
+
+    BackHandler {
+        when {
+            showPortraitMenu -> showPortraitMenu = false
+            isFullscreen -> isFullscreen = false
+            else -> {
+                playerEngine.clearPlayerCaches()
+                ProviderController.clearPlayerTempCaches(context)
+                onClose()
+            }
+        }
+    }
+
+    val currentFullscreen by rememberUpdatedState(isFullscreen)
+    val currentBlur by rememberUpdatedState(blurRadius)
+    val currentSubStyle by rememberUpdatedState(subtitleStyle)
+    val currentNavBg by rememberUpdatedState(AppColors.NavBarBg)
+
+    val sharedPlayer = remember(playerEngine, playerGlassState) {
+        movableContentOf {
+            XtreamVideoPlayer(
+                engine = playerEngine,
+                isFullscreen = currentFullscreen,
+                episodes = emptyList(),
+                servers = emptyList(),
+                subtitleStyle = currentSubStyle,
+                glassContainer = { mod, shape, content ->
+                    GlassBackdropBox(
+                        glassState = playerGlassState,
+                        blurRadiusDp = currentBlur,
+                        shape = shape,
+                        tintColor = currentNavBg.copy(alpha = 0.68f),
+                        borderColor = ComposeColor.White.copy(alpha = 0.22f),
+                        modifier = mod,
+                        content = content
+                    )
+                },
+                surfaceModifier = Modifier.glassBlurSource(playerGlassState),
+                onFullscreenChange = { isFullscreen = it },
+                onPortraitBack = {
+                    playerEngine.clearPlayerCaches()
+                    ProviderController.clearPlayerTempCaches(context)
+                    onClose()
+                },
+                onOpenPortraitMenu = { showPortraitMenu = true },
+                onSelectEpisode = {},
+                onSelectServer = {}
+            )
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (isFullscreen) ComposeColor.Black else AppColors.Background)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null
+            ) {}
+    ) {
+        if (isFullscreen) {
+            sharedPlayer()
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(16f / 9f)
+                        .background(ComposeColor.Black)
+                ) {
+                    sharedPlayer()
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .navigationBarsPadding()
+                ) {
+                    if (showPortraitMenu) {
+                        PlayerPortraitMenuSheet(
+                            state = state,
+                            onSelectVideoTrack = { playerEngine.selectVideoTrack(it) },
+                            onSelectAudioTrack = { playerEngine.selectAudioTrack(it) },
+                            onSelectSubtitleTrack = { playerEngine.selectSubtitleTrack(it) },
+                            onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
+                            onCycleResizeMode = { playerEngine.cycleResizeMode() },
+                            onDismiss = { showPortraitMenu = false }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -417,7 +676,6 @@ private fun OverlayAnimatedLayer(
         originBounds.left < rootWidthPx &&
         originBounds.top < rootHeightPx
 
-    // Open animation: runs ONCE per overlay instance when pushed
     LaunchedEffect(overlay.id) {
         onResetBackProgress()
         animProgress.animateTo(
@@ -429,7 +687,6 @@ private fun OverlayAnimatedLayer(
         )
     }
 
-    // Reverse close animation: shrinks cleanly back into source poster card when closed via back button
     LaunchedEffect(overlay.id, isClosing) {
         if (isClosing) {
             animProgress.animateTo(
@@ -446,7 +703,6 @@ private fun OverlayAnimatedLayer(
     val p = animProgress.value
     val bp = if (isTop) predictiveBackProgress else 0f
 
-    // Full-screen touch blocker & dim scrim so taps NEVER bleed through to screens underneath
     val scrimAlpha = if (isTop) (0.48f * p * (1f - bp * 0.65f)).coerceIn(0f, 0.48f) else 0f
     Box(
         modifier = Modifier
@@ -458,7 +714,6 @@ private fun OverlayAnimatedLayer(
             ) {}
     )
 
-    // Use card bounds expansion/collapse during both open (0->1) and close (1->0)
     val useCardExpand = hasValidCardOrigin && bp == 0f
 
     val cornerRadius = if (useCardExpand) {

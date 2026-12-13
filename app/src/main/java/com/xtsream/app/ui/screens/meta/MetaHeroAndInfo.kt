@@ -139,7 +139,7 @@ internal fun MetaTitleAndActions(
                         .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
                         .border(
-                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
+                            border = BorderStroke(0.75.dp, AppColors.Border),
                             shape = RoundedCornerShape(50)
                         )
                         .padding(horizontal = 10.dp, vertical = 3.dp)
@@ -236,7 +236,7 @@ private fun MetaCurvedActionButton(
     val borderStroke = if (filled) {
         BorderStroke(0.dp, Color.Transparent)
     } else {
-        BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f))
+        BorderStroke(0.8.dp, AppColors.Border)
     }
 
     Row(

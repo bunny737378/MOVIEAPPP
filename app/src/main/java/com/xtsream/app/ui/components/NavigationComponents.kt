@@ -55,7 +55,7 @@ fun AppBottomBar(
             .testTag("app_bottom_bar")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.6.dp, color = Color.White.copy(alpha = 0.12f))
+            HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderSubtle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()

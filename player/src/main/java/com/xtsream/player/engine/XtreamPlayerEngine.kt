@@ -2,10 +2,11 @@ package com.xtsream.player.engine
 
 import android.content.Context
 import android.net.Uri
+import android.util.Log
+import android.view.Surface
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
-import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -25,10 +26,12 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
 import com.xtsream.player.model.PlaybackSource
+import com.xtsream.player.model.PlayerBackendMode
 import com.xtsream.player.model.PlayerResizeMode
 import com.xtsream.player.model.PlayerSubtitleSource
 import com.xtsream.player.model.PlayerTrackOption
 import com.xtsream.player.model.PlayerUiState
+import `is`.xyz.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -42,6 +45,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
+import java.io.File
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicReference
 
@@ -51,8 +55,13 @@ class XtreamPlayerEngine(
     okHttpClient: OkHttpClient
 ) {
     companion object {
+        private const val TAG = "XtreamPlayerEngine"
         private const val DEFAULT_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+
+        @Volatile
+        private var mpvInitialized = false
+        private val mpvInitLock = Any()
     }
 
     private val appContext = context.applicationContext
@@ -103,6 +112,143 @@ class XtreamPlayerEngine(
     private var loadedSourceId: String? = null
     private var attachedSubUrls: Set<String> = emptySet()
 
+    // FFmpeg / libmpv fallback state
+    private var activeSurface: Surface? = null
+    private var ffmpegPendingResumeMs: Long = 0L
+    private var ffmpegPendingPlay: Boolean = false
+    private var ffmpegAddedSubUrls = mutableSetOf<String>()
+    private var ffmpegAttemptedForSource = false
+
+    private val mpvObserver = object : MPVLib.EventObserver {
+        override fun eventProperty(property: String) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            if (property == "track-list") {
+                engineScope.launch { refreshFfmpegTracks() }
+            }
+        }
+
+        override fun eventProperty(property: String, value: Boolean) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            engineScope.launch {
+                when (property) {
+                    "pause" -> _uiState.update { it.copy(isPlaying = !value) }
+                    "paused-for-cache" -> _uiState.update { it.copy(isBuffering = value) }
+                    "eof-reached" -> if (value) {
+                        _uiState.update { it.copy(isPlaying = false, isBuffering = false, hasEnded = true) }
+                    }
+                }
+            }
+        }
+
+        override fun eventProperty(property: String, value: Double) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            engineScope.launch {
+                val ms = (value * 1000.0).toLong().coerceAtLeast(0L)
+                when (property) {
+                    "time-pos" -> _uiState.update { st ->
+                        st.copy(
+                            currentPositionMs = ms,
+                            hasEnded = st.durationMs > 0L && ms >= st.durationMs - 400L && !st.isPlaying
+                        )
+                    }
+                    "duration" -> _uiState.update { it.copy(durationMs = ms) }
+                }
+            }
+        }
+
+        override fun eventProperty(property: String, value: Long) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            engineScope.launch {
+                when (property) {
+                    "aid" -> _uiState.update { st ->
+                        val targetId = "ff_a_$value"
+                        st.copy(
+                            selectedAudioTrackId = targetId,
+                            audioTracks = st.audioTracks.map { it.copy(isSelected = it.id == targetId) }
+                        )
+                    }
+                    "sid" -> _uiState.update { st ->
+                        val targetId = if (value <= 0L) null else "ff_s_$value"
+                        st.copy(
+                            subtitlesEnabled = targetId != null,
+                            selectedSubtitleTrackId = targetId,
+                            subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = it.id == targetId) },
+                            activeFfmpegSubText = if (targetId == null) "" else st.activeFfmpegSubText
+                        )
+                    }
+                }
+            }
+        }
+
+        override fun eventProperty(property: String, value: String) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            if (property == "sub-text") {
+                engineScope.launch {
+                    val st = _uiState.value
+                    val text = if (!st.subtitlesEnabled || st.selectedSubtitleTrackId == null) "" else value
+                    _uiState.update { it.copy(activeFfmpegSubText = text) }
+                }
+            }
+        }
+
+        override fun event(eventId: Int) {
+            if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+            engineScope.launch {
+                when (eventId) {
+                    MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                        if (ffmpegPendingResumeMs > 600L) {
+                            runCatching {
+                                MPVLib.setPropertyDouble("time-pos", ffmpegPendingResumeMs / 1000.0)
+                            }
+                            ffmpegPendingResumeMs = 0L
+                        }
+                        attachFfmpegExternalSubtitles(_uiState.value.activeSource?.externalSubtitles.orEmpty())
+                        applyFfmpegResizeMode(_uiState.value.resizeMode)
+                        runCatching {
+                            MPVLib.setPropertyDouble("speed", _uiState.value.playbackSpeed.toDouble())
+                            MPVLib.setPropertyBoolean("pause", !ffmpegPendingPlay)
+                        }
+                        _uiState.update {
+                            it.copy(
+                                isPrepared = true,
+                                isBuffering = false,
+                                isPlaying = ffmpegPendingPlay,
+                                hasUserStarted = it.hasUserStarted || ffmpegPendingPlay,
+                                errorMessage = null
+                            )
+                        }
+                        refreshFfmpegTracks()
+                    }
+
+                    MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
+                        val dw = runCatching {
+                            MPVLib.getPropertyInt("video-out-params/dw") ?: MPVLib.getPropertyInt("width") ?: 0
+                        }.getOrDefault(0)
+                        val dh = runCatching {
+                            MPVLib.getPropertyInt("video-out-params/dh") ?: MPVLib.getPropertyInt("height") ?: 0
+                        }.getOrDefault(0)
+                        _uiState.update {
+                            it.copy(
+                                isPrepared = true,
+                                isBuffering = false,
+                                hasEnded = false,
+                                videoWidth = if (dw > 0) dw else it.videoWidth,
+                                videoHeight = if (dh > 0) dh else it.videoHeight
+                            )
+                        }
+                    }
+
+                    MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
+                        val eof = runCatching { MPVLib.getPropertyBoolean("eof-reached") == true }.getOrDefault(false)
+                        if (eof) {
+                            _uiState.update { it.copy(isPlaying = false, isBuffering = false, hasEnded = true) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     init {
         val renderersFactory = DefaultRenderersFactory(appContext).apply {
             setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER)
@@ -111,12 +257,7 @@ class XtreamPlayerEngine(
             setConstantBitrateSeekingEnabled(true)
         }
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                15_000,
-                55_000,
-                1_500,
-                3_000
-            )
+            .setBufferDurationsMs(15_000, 55_000, 1_500, 3_000)
             .build()
 
         val audioAttributes = AudioAttributes.Builder()
@@ -134,45 +275,58 @@ class XtreamPlayerEngine(
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
-                syncPlaybackSnapshot(playbackState)
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                syncMedia3Snapshot(playbackState)
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 _uiState.update {
                     it.copy(
                         isPlaying = isPlaying,
                         isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING && it.errorMessage == null
                     )
                 }
-                syncPlaybackSnapshot(exoPlayer.playbackState)
+                syncMedia3Snapshot(exoPlayer.playbackState)
             }
 
             override fun onTracksChanged(tracks: Tracks) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 currentTracksSnapshot = tracks
-                parseAvailableTracks(tracks)
+                if (shouldTriggerFfmpegOnUnsupportedTracks(tracks)) {
+                    switchToFfmpegFallback(
+                        reason = "Unsupported device video/audio codec in MediaCodec",
+                        autoPlay = exoPlayer.playWhenReady || _uiState.value.hasUserStarted
+                    )
+                    return
+                }
+                parseMedia3Tracks(tracks)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 _uiState.update {
-                    it.copy(
-                        videoWidth = videoSize.width,
-                        videoHeight = videoSize.height
-                    )
+                    it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
                 }
             }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 _uiState.update { it.copy(playbackSpeed = playbackParameters.speed) }
             }
 
             override fun onPlayerError(error: PlaybackException) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                if (!ffmpegAttemptedForSource && shouldFallbackToFfmpeg(error)) {
+                    switchToFfmpegFallback(
+                        reason = error.errorCodeName,
+                        autoPlay = exoPlayer.playWhenReady || _uiState.value.hasUserStarted
+                    )
+                    return
+                }
                 val msg = buildFriendlyPlaybackError(error)
                 _uiState.update {
-                    it.copy(
-                        isBuffering = false,
-                        isPlaying = false,
-                        errorMessage = msg
-                    )
+                    it.copy(isBuffering = false, isPlaying = false, errorMessage = msg)
                 }
             }
         })
@@ -180,21 +334,18 @@ class XtreamPlayerEngine(
         startPositionTicker()
     }
 
-    /**
-     * Pre-buffers the stream immediately (`playWhenReady = false`) so the user sees a clean
-     * "Tap to start playing" overlay without forced autoplay, or can inspect/switch servers first.
-     */
     fun loadAndPrebuffer(source: PlaybackSource) {
         val cleanUrl = source.streamUrl.trim()
         val isSameSource = loadedSourceId == source.id
 
-        // If the exact same server ID receives newly discovered external subtitles, attach cleanly
         if (isSameSource) {
             updateExternalSubtitles(source.externalSubtitles)
             return
         }
 
         loadedSourceId = source.id
+        ffmpegAttemptedForSource = false
+        stopFfmpegPlayback()
 
         val unsupportedMessage = validatePlayableUrl(cleanUrl, source.typeBadge)
         if (unsupportedMessage != null) {
@@ -204,10 +355,12 @@ class XtreamPlayerEngine(
             _uiState.update {
                 it.copy(
                     activeSource = source,
+                    backendMode = PlayerBackendMode.MEDIA3_EXO,
                     isPrepared = false,
                     isPlaying = false,
                     isBuffering = false,
                     hasUserStarted = false,
+                    hasEnded = false,
                     currentPositionMs = 0L,
                     durationMs = 0L,
                     bufferedPositionMs = 0L,
@@ -217,6 +370,7 @@ class XtreamPlayerEngine(
                     selectedAudioTrackId = null,
                     subtitleTracks = emptyList(),
                     selectedSubtitleTrackId = null,
+                    activeFfmpegSubText = "",
                     errorMessage = unsupportedMessage
                 )
             }
@@ -228,8 +382,9 @@ class XtreamPlayerEngine(
         attachedSubUrls = mergedSubs.map { it.url.trim() }.toSet()
 
         val mediaItem = buildMediaItem(source.copy(externalSubtitles = mergedSubs))
+        val autoplay = source.isLocalFile
 
-        exoPlayer.playWhenReady = false
+        exoPlayer.playWhenReady = autoplay
         exoPlayer.setPlaybackSpeed(_uiState.value.playbackSpeed)
         exoPlayer.setMediaItem(mediaItem)
         exoPlayer.prepare()
@@ -237,10 +392,12 @@ class XtreamPlayerEngine(
         _uiState.update {
             it.copy(
                 activeSource = source.copy(externalSubtitles = mergedSubs),
+                backendMode = PlayerBackendMode.MEDIA3_EXO,
                 isPrepared = false,
                 isPlaying = false,
                 isBuffering = true,
-                hasUserStarted = false,
+                hasUserStarted = autoplay,
+                hasEnded = false,
                 currentPositionMs = 0L,
                 durationMs = 0L,
                 bufferedPositionMs = 0L,
@@ -250,15 +407,311 @@ class XtreamPlayerEngine(
                 selectedAudioTrackId = null,
                 subtitleTracks = emptyList(),
                 selectedSubtitleTrackId = null,
+                activeFfmpegSubText = "",
                 errorMessage = null
             )
         }
     }
 
-    /**
-     * Merges asynchronously discovered external subtitles (e.g. Stremio subtitle addons) without
-     * losing playback position or resetting the current source.
-     */
+    private fun shouldTriggerFfmpegOnUnsupportedTracks(tracks: Tracks): Boolean {
+        if (ffmpegAttemptedForSource) return false
+        var hasVideoGroup = false
+        var hasSupportedVideo = false
+        var hasAudioGroup = false
+        var hasSupportedAudio = false
+        for (group in tracks.groups) {
+            when (group.type) {
+                C.TRACK_TYPE_VIDEO -> {
+                    hasVideoGroup = true
+                    for (i in 0 until group.length) {
+                        if (group.isTrackSupported(i)) hasSupportedVideo = true
+                    }
+                }
+                C.TRACK_TYPE_AUDIO -> {
+                    hasAudioGroup = true
+                    for (i in 0 until group.length) {
+                        if (group.isTrackSupported(i)) hasSupportedAudio = true
+                    }
+                }
+            }
+        }
+        return (hasVideoGroup && !hasSupportedVideo) || (hasAudioGroup && !hasSupportedAudio)
+    }
+
+    private fun shouldFallbackToFfmpeg(error: PlaybackException): Boolean {
+        if (error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            return false
+        }
+        return MPVLib.ensureLoaded()
+    }
+
+    private fun ensureMpvReady(): Boolean {
+        if (!MPVLib.ensureLoaded()) return false
+        synchronized(mpvInitLock) {
+            if (!mpvInitialized) {
+                val ok = runCatching {
+                    MPVLib.create(appContext)
+                    MPVLib.setOptionString("profile", "fast")
+                    MPVLib.setOptionString("vo", "gpu")
+                    MPVLib.setOptionString("hwdec", "no")
+                    MPVLib.setOptionString("video-sync", "audio")
+                    MPVLib.setOptionString("ao", "audiotrack,opensles")
+                    MPVLib.setOptionString("keep-open", "yes")
+                    MPVLib.setOptionString("idle", "yes")
+                    MPVLib.setOptionString("demuxer-max-bytes", "48MiB")
+                    MPVLib.setOptionString("demuxer-max-back-bytes", "16MiB")
+                    MPVLib.setOptionString("sub-color", "0/0/0/0")
+                    MPVLib.setOptionString("sub-border-color", "0/0/0/0")
+                    MPVLib.setOptionString("sub-back-color", "0/0/0/0")
+                    MPVLib.init()
+                    MPVLib.setOptionString("force-window", "no")
+                    MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
+                    MPVLib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                    MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                    MPVLib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+                    MPVLib.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                    MPVLib.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+                    MPVLib.observeProperty("sub-text", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+                    MPVLib.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+                    MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+                    true
+                }.getOrDefault(false)
+                mpvInitialized = ok
+            }
+            if (mpvInitialized) {
+                MPVLib.addObserver(mpvObserver)
+            }
+            return mpvInitialized
+        }
+    }
+
+    private fun switchToFfmpegFallback(reason: String, autoPlay: Boolean) {
+        val source = _uiState.value.activeSource ?: return
+        if (ffmpegAttemptedForSource) return
+        ffmpegAttemptedForSource = true
+
+        val resumeMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: _uiState.value.currentPositionMs
+        Log.i(TAG, "Switching immediately to Newffmmmmm FFmpeg at ${resumeMs}ms (reason=$reason)")
+
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+
+        if (!ensureMpvReady()) {
+            _uiState.update {
+                it.copy(
+                    isBuffering = false,
+                    isPlaying = false,
+                    errorMessage = "Device decoder failed and FFmpeg library could not load."
+                )
+            }
+            return
+        }
+
+        ffmpegPendingResumeMs = resumeMs.coerceAtLeast(0L)
+        ffmpegPendingPlay = autoPlay
+        ffmpegAddedSubUrls.clear()
+
+        _uiState.update {
+            it.copy(
+                backendMode = PlayerBackendMode.FFMPEG_MPV,
+                isBuffering = true,
+                isPrepared = false,
+                errorMessage = null,
+                videoTracks = emptyList(),
+                audioTracks = emptyList(),
+                subtitleTracks = emptyList(),
+                activeFfmpegSubText = ""
+            )
+        }
+
+        applyFfmpegHeaders(source.headers)
+        activeSurface?.let { surf ->
+            runCatching {
+                MPVLib.setOptionString("force-window", "yes")
+                MPVLib.setPropertyString("vo", "gpu")
+                MPVLib.attachSurface(surf)
+                MPVLib.setPropertyString("vid", "auto")
+            }
+        }
+        runCatching {
+            MPVLib.command(arrayOf("loadfile", source.streamUrl.trim(), "replace"))
+            MPVLib.setPropertyBoolean("pause", !autoPlay)
+        }
+    }
+
+    private fun applyFfmpegHeaders(headers: Map<String, String>) {
+        var userAgent = DEFAULT_USER_AGENT
+        val headerFields = mutableListOf<String>()
+        headers.forEach { (k, v) ->
+            if (k.isNotBlank() && v.isNotBlank()) {
+                if (k.equals("user-agent", ignoreCase = true)) {
+                    userAgent = v
+                } else {
+                    headerFields.add("${k.trim()}: ${v.trim()}")
+                }
+            }
+        }
+        runCatching {
+            MPVLib.setOptionString("user-agent", userAgent)
+            MPVLib.setOptionString("http-header-fields", headerFields.joinToString(","))
+        }
+    }
+
+    private fun attachFfmpegExternalSubtitles(subs: List<PlayerSubtitleSource>) {
+        if (!mpvInitialized || subs.isEmpty()) return
+        subs.forEach { sub ->
+            val u = sub.url.trim()
+            if (u.isNotBlank() && ffmpegAddedSubUrls.add(u)) {
+                runCatching {
+                    MPVLib.command(arrayOf("sub-add", u, "auto", sub.label.ifBlank { sub.language }))
+                }
+            }
+        }
+    }
+
+    fun attachFfmpegSurface(surface: Surface) {
+        activeSurface = surface
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized) {
+            runCatching {
+                MPVLib.setOptionString("force-window", "yes")
+                MPVLib.setPropertyString("vo", "gpu")
+                MPVLib.attachSurface(surface)
+                MPVLib.setPropertyString("vid", "auto")
+                applyFfmpegResizeMode(_uiState.value.resizeMode)
+            }
+        }
+    }
+
+    fun onFfmpegSurfaceChanged(width: Int, height: Int) {
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized && width > 0 && height > 0) {
+            runCatching {
+                MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+        }
+    }
+
+    fun detachFfmpegSurface(surface: Surface? = null) {
+        if (surface == null || activeSurface === surface) {
+            activeSurface = null
+        }
+        if (mpvInitialized) {
+            runCatching { MPVLib.detachSurface() }
+        }
+    }
+
+    private fun stopFfmpegPlayback() {
+        ffmpegPendingResumeMs = 0L
+        ffmpegPendingPlay = false
+        ffmpegAddedSubUrls.clear()
+        if (mpvInitialized) {
+            runCatching {
+                MPVLib.setPropertyBoolean("pause", true)
+                MPVLib.command(arrayOf("stop"))
+            }
+        }
+    }
+
+    private fun applyFfmpegResizeMode(mode: PlayerResizeMode) {
+        if (!mpvInitialized) return
+        runCatching {
+            when (mode) {
+                PlayerResizeMode.FIT -> {
+                    MPVLib.setPropertyString("video-aspect-override", "-1")
+                    MPVLib.setPropertyDouble("panscan", 0.0)
+                    MPVLib.setPropertyBoolean("keepaspect", true)
+                }
+                PlayerResizeMode.FILL -> {
+                    MPVLib.setPropertyString("video-aspect-override", "-1")
+                    MPVLib.setPropertyDouble("panscan", 0.0)
+                    MPVLib.setPropertyBoolean("keepaspect", false)
+                }
+                PlayerResizeMode.ZOOM -> {
+                    MPVLib.setPropertyString("video-aspect-override", "-1")
+                    MPVLib.setPropertyBoolean("keepaspect", true)
+                    MPVLib.setPropertyDouble("panscan", 1.0)
+                }
+            }
+        }
+    }
+
+    private fun refreshFfmpegTracks() {
+        if (!mpvInitialized || _uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+        runCatching {
+            val count = MPVLib.getPropertyInt("track-list/count") ?: 0
+            val curAid = MPVLib.getPropertyInt("aid") ?: -1
+            val curSid = MPVLib.getPropertyInt("sid") ?: -1
+            val audioList = mutableListOf<PlayerTrackOption>()
+            val subList = mutableListOf<PlayerTrackOption>()
+
+            for (i in 0 until count) {
+                val type = MPVLib.getPropertyString("track-list/$i/type") ?: continue
+                val trackId = MPVLib.getPropertyInt("track-list/$i/id") ?: (i + 1)
+                val title = MPVLib.getPropertyString("track-list/$i/title").orEmpty()
+                val lang = MPVLib.getPropertyString("track-list/$i/lang").orEmpty()
+                val codec = MPVLib.getPropertyString("track-list/$i/codec").orEmpty()
+                val selected = MPVLib.getPropertyBoolean("track-list/$i/selected") ?: false
+
+                when (type) {
+                    "audio" -> {
+                        val langName = formatTrackLanguage(lang)
+                        val label = when {
+                            title.isNotBlank() && langName != null -> "$langName • $title"
+                            title.isNotBlank() -> title
+                            langName != null -> langName
+                            else -> "Audio $trackId"
+                        }
+                        audioList.add(
+                            PlayerTrackOption(
+                                groupIndex = 0,
+                                trackIndex = trackId,
+                                id = "ff_a_$trackId",
+                                label = label,
+                                language = lang,
+                                detail = codec.uppercase(Locale.ENGLISH).takeIf { it.isNotBlank() },
+                                sortRank = trackId,
+                                isSelected = selected || trackId == curAid,
+                                isSupported = true
+                            )
+                        )
+                    }
+                    "sub" -> {
+                        val langName = formatTrackLanguage(lang)
+                        val label = when {
+                            title.isNotBlank() && !title.equals("und", ignoreCase = true) -> title
+                            langName != null -> langName
+                            else -> "Subtitle $trackId"
+                        }
+                        subList.add(
+                            PlayerTrackOption(
+                                groupIndex = 0,
+                                trackIndex = trackId,
+                                id = "ff_s_$trackId",
+                                label = label,
+                                language = lang,
+                                detail = codec.uppercase(Locale.ENGLISH).takeIf { it.isNotBlank() },
+                                sortRank = trackId,
+                                isSelected = selected || trackId == curSid,
+                                isSupported = true
+                            )
+                        )
+                    }
+                }
+            }
+
+            _uiState.update { st ->
+                val selAudio = audioList.firstOrNull { it.isSelected }?.id
+                val selSub = subList.firstOrNull { it.isSelected }?.id
+                st.copy(
+                    audioTracks = audioList,
+                    selectedAudioTrackId = selAudio,
+                    subtitleTracks = subList,
+                    selectedSubtitleTrackId = selSub,
+                    subtitlesEnabled = selSub != null
+                )
+            }
+        }
+    }
+
     fun updateExternalSubtitles(subtitles: List<PlayerSubtitleSource>) {
         val source = _uiState.value.activeSource ?: return
         if (subtitles.isEmpty()) return
@@ -271,15 +724,19 @@ class XtreamPlayerEngine(
 
         attachedSubUrls = newUrls
         val updatedSource = source.copy(externalSubtitles = combined)
+        _uiState.update { it.copy(activeSource = updatedSource) }
+
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            attachFfmpegExternalSubtitles(combined)
+            return
+        }
+
         val resumePos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val shouldPlay = exoPlayer.playWhenReady
-
         val mediaItem = buildMediaItem(updatedSource)
         exoPlayer.setMediaItem(mediaItem, resumePos)
         exoPlayer.playWhenReady = shouldPlay
         exoPlayer.prepare()
-
-        _uiState.update { it.copy(activeSource = updatedSource) }
     }
 
     fun startPlayback() {
@@ -288,7 +745,13 @@ class XtreamPlayerEngine(
             retry()
             return
         }
-        _uiState.update { it.copy(hasUserStarted = true) }
+        _uiState.update { it.copy(hasUserStarted = true, hasEnded = false) }
+        if (current.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            ffmpegPendingPlay = true
+            runCatching { MPVLib.setPropertyBoolean("pause", false) }
+            _uiState.update { it.copy(isPlaying = true) }
+            return
+        }
         if (exoPlayer.playbackState == Player.STATE_IDLE && current.activeSource != null) {
             exoPlayer.prepare()
         }
@@ -297,8 +760,23 @@ class XtreamPlayerEngine(
     }
 
     fun togglePlayPause() {
-        if (!_uiState.value.hasUserStarted) {
+        val st = _uiState.value
+        if (!st.hasUserStarted) {
             startPlayback()
+            return
+        }
+        if (st.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            if (st.hasEnded) {
+                runCatching {
+                    MPVLib.setPropertyDouble("time-pos", 0.0)
+                    MPVLib.setPropertyBoolean("pause", false)
+                }
+                _uiState.update { it.copy(isPlaying = true, hasEnded = false, currentPositionMs = 0L) }
+                return
+            }
+            val nextPause = st.isPlaying
+            runCatching { MPVLib.setPropertyBoolean("pause", nextPause) }
+            _uiState.update { it.copy(isPlaying = !nextPause) }
             return
         }
         if (exoPlayer.playbackState == Player.STATE_ENDED) {
@@ -316,7 +794,15 @@ class XtreamPlayerEngine(
     }
 
     fun pause() {
-        exoPlayer.pause()
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            ffmpegPendingPlay = false
+            if (mpvInitialized) {
+                runCatching { MPVLib.setPropertyBoolean("pause", true) }
+            }
+            _uiState.update { it.copy(isPlaying = false) }
+        } else {
+            exoPlayer.pause()
+        }
     }
 
     fun retry() {
@@ -329,36 +815,51 @@ class XtreamPlayerEngine(
     }
 
     fun seekTo(positionMs: Long) {
+        val st = _uiState.value
+        if (st.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            val dur = st.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+            val target = positionMs.coerceIn(0L, dur)
+            runCatching { MPVLib.setPropertyDouble("time-pos", target / 1000.0) }
+            _uiState.update { it.copy(currentPositionMs = target, hasEnded = false) }
+            return
+        }
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, duration)
         exoPlayer.seekTo(target)
-        _uiState.update { it.copy(currentPositionMs = target) }
+        _uiState.update { it.copy(currentPositionMs = target, hasEnded = false) }
     }
 
     fun seekBy(deltaMs: Long) {
-        val duration = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
-        val target = (exoPlayer.currentPosition + deltaMs).coerceIn(0L, duration)
-        exoPlayer.seekTo(target)
-        _uiState.update { it.copy(currentPositionMs = target) }
+        val st = _uiState.value
+        val cur = if (st.backendMode == PlayerBackendMode.FFMPEG_MPV) st.currentPositionMs else exoPlayer.currentPosition
+        seekTo(cur + deltaMs)
     }
 
     fun setPlaybackSpeed(speed: Float) {
         val safeSpeed = speed.coerceIn(0.25f, 3.0f)
-        exoPlayer.setPlaybackSpeed(safeSpeed)
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized) {
+            runCatching { MPVLib.setPropertyDouble("speed", safeSpeed.toDouble()) }
+        } else {
+            exoPlayer.setPlaybackSpeed(safeSpeed)
+        }
         _uiState.update { it.copy(playbackSpeed = safeSpeed) }
     }
 
     fun setResizeMode(mode: PlayerResizeMode) {
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            applyFfmpegResizeMode(mode)
+        }
         _uiState.update { it.copy(resizeMode = mode) }
     }
 
     fun cycleResizeMode(): PlayerResizeMode {
         val next = _uiState.value.resizeMode.next()
-        _uiState.update { it.copy(resizeMode = next) }
+        setResizeMode(next)
         return next
     }
 
     fun selectVideoTrack(trackId: String?) {
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) return
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (trackId == null) {
             builder.clearOverridesOfType(C.TRACK_TYPE_VIDEO)
@@ -377,6 +878,17 @@ class XtreamPlayerEngine(
     }
 
     fun selectAudioTrack(trackId: String) {
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            val opt = _uiState.value.audioTracks.firstOrNull { it.id == trackId } ?: return
+            runCatching { MPVLib.setPropertyInt("aid", opt.trackIndex) }
+            _uiState.update { st ->
+                st.copy(
+                    selectedAudioTrackId = trackId,
+                    audioTracks = st.audioTracks.map { it.copy(isSelected = it.id == trackId) }
+                )
+            }
+            return
+        }
         val option = _uiState.value.audioTracks.firstOrNull { it.id == trackId } ?: return
         val group = currentTracksSnapshot.groups.getOrNull(option.groupIndex) ?: return
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -393,6 +905,31 @@ class XtreamPlayerEngine(
     }
 
     fun selectSubtitleTrack(trackId: String?) {
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            if (trackId == null) {
+                runCatching { MPVLib.setPropertyString("sid", "no") }
+                _uiState.update { st ->
+                    st.copy(
+                        subtitlesEnabled = false,
+                        selectedSubtitleTrackId = null,
+                        activeFfmpegSubText = "",
+                        subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = false) }
+                    )
+                }
+            } else {
+                val opt = _uiState.value.subtitleTracks.firstOrNull { it.id == trackId } ?: return
+                runCatching { MPVLib.setPropertyInt("sid", opt.trackIndex) }
+                _uiState.update { st ->
+                    st.copy(
+                        subtitlesEnabled = true,
+                        selectedSubtitleTrackId = trackId,
+                        subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = it.id == trackId) }
+                    )
+                }
+            }
+            return
+        }
+
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
         if (trackId == null) {
             builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
@@ -431,7 +968,7 @@ class XtreamPlayerEngine(
                 ?: st.subtitleTracks.firstOrNull { it.isSupported }?.id
             if (targetId != null) {
                 selectSubtitleTrack(targetId)
-            } else {
+            } else if (st.backendMode == PlayerBackendMode.MEDIA3_EXO) {
                 exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
                     .buildUpon()
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -444,14 +981,33 @@ class XtreamPlayerEngine(
     fun clear() {
         loadedSourceId = null
         attachedSubUrls = emptySet()
+        ffmpegAttemptedForSource = false
+        stopFfmpegPlayback()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _uiState.value = PlayerUiState()
     }
 
+    fun clearPlayerCaches() {
+        clear()
+        runCatching {
+            appContext.cacheDir.listFiles()?.forEach { f ->
+                val name = f.name.lowercase()
+                if (name.contains("exo") || name.contains("mpv") || name.contains("media3") || name.contains("player_tmp")) {
+                    f.deleteRecursively()
+                }
+            }
+        }
+    }
+
     fun release() {
         tickerJob?.cancel()
         engineScope.cancel()
+        stopFfmpegPlayback()
+        if (mpvInitialized) {
+            MPVLib.removeObserver(mpvObserver)
+            detachFfmpegSurface()
+        }
         exoPlayer.release()
     }
 
@@ -459,33 +1015,41 @@ class XtreamPlayerEngine(
         tickerJob?.cancel()
         tickerJob = engineScope.launch {
             while (isActive) {
-                val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
-                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
-                val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
-                _uiState.update {
-                    if (it.currentPositionMs != pos || it.durationMs != dur || it.bufferedPositionMs != buf) {
-                        it.copy(
-                            currentPositionMs = pos,
-                            durationMs = dur,
-                            bufferedPositionMs = buf
-                        )
-                    } else it
+                if (_uiState.value.backendMode == PlayerBackendMode.MEDIA3_EXO) {
+                    val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    _uiState.update {
+                        if (it.currentPositionMs != pos || it.durationMs != dur || it.bufferedPositionMs != buf) {
+                            it.copy(currentPositionMs = pos, durationMs = dur, bufferedPositionMs = buf)
+                        } else it
+                    }
+                } else if (mpvInitialized) {
+                    val bufSec = runCatching { MPVLib.getPropertyDouble("demuxer-cache-time") }.getOrNull()
+                    if (bufSec != null && bufSec >= 0.0) {
+                        val bufMs = (bufSec * 1000.0).toLong()
+                        _uiState.update {
+                            if (it.bufferedPositionMs != bufMs) it.copy(bufferedPositionMs = bufMs) else it
+                        }
+                    }
                 }
                 delay(250L)
             }
         }
     }
 
-    private fun syncPlaybackSnapshot(playbackState: Int) {
+    private fun syncMedia3Snapshot(playbackState: Int) {
         val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: _uiState.value.durationMs
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
         val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
         val ready = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
+        val ended = playbackState == Player.STATE_ENDED
         val buffering = playbackState == Player.STATE_BUFFERING
         _uiState.update {
             it.copy(
                 isPrepared = ready || it.isPrepared,
                 isPlaying = exoPlayer.isPlaying,
+                hasEnded = ended,
                 isBuffering = buffering && it.errorMessage == null,
                 durationMs = dur,
                 currentPositionMs = pos,
@@ -494,7 +1058,7 @@ class XtreamPlayerEngine(
         }
     }
 
-    private fun parseAvailableTracks(tracks: Tracks) {
+    private fun parseMedia3Tracks(tracks: Tracks) {
         val videoList = mutableListOf<PlayerTrackOption>()
         val audioList = mutableListOf<PlayerTrackOption>()
         val subList = mutableListOf<PlayerTrackOption>()

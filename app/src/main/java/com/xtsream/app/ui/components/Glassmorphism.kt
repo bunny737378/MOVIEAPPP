@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -15,21 +14,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.BlurredEdgeTreatment
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -39,7 +39,7 @@ import com.xtsream.app.ui.theme.AppColors
 class GlassBlurState(
     val sourceLayer: GraphicsLayer
 ) {
-    var sourceCoordinates: LayoutCoordinates? by mutableStateOf(null)
+    var sourceRootPos: Offset by mutableStateOf(Offset.Zero)
     var sourceSize: IntSize by mutableStateOf(IntSize.Zero)
     internal var isRecording: Boolean = false
 }
@@ -55,14 +55,16 @@ fun rememberGlassBlurState(): GlassBlurState {
  * so sibling [GlassBackdropBox] surfaces can sample, crop, and genuinely blur
  * the exact pixels passing behind them in real time.
  *
- * IMPORTANT: The [GlassBackdropBox] MUST NOT be a descendant of this modifier; it must
- * be a sibling overlaid on top in a parent [Box].
+ * IMPORTANT: Put opaque backgrounds INSIDE this modifier so empty spaces don't
+ * record as alpha=0 transparent gaps.
  */
 fun Modifier.glassBlurSource(state: GlassBlurState): Modifier =
     this
         .onGloballyPositioned { coords ->
-            state.sourceCoordinates = coords
-            state.sourceSize = coords.size
+            if (coords.isAttached) {
+                state.sourceRootPos = coords.positionInRoot()
+                state.sourceSize = coords.size
+            }
         }
         .drawWithContent {
             state.isRecording = true
@@ -79,9 +81,9 @@ fun Modifier.glassBlurSource(state: GlassBlurState): Modifier =
 /**
  * Real-time Glassmorphism (Frosted Backdrop Blur) surface:
  * - Samples the exact region behind itself from [glassState.sourceLayer]
- * - Applies GPU RenderEffect [Modifier.blur] (API 31+) with [BlurredEdgeTreatment.Rectangle]
- * - Uses clean dark frosted tint with zero white haze overlay
- * - Gracefully degrades on Android < 12 (API < 31) with translucent backdrop tint
+ * - Applies GPU RenderEffect [BlurEffect] (API 31+) with [TileMode.Clamp] directly
+ *   on the sampling Canvas graphicsLayer so RenderEffect persists reliably across animations.
+ * - Minimum blur clamped at 7dp.
  */
 @Composable
 fun GlassBackdropBox(
@@ -89,18 +91,32 @@ fun GlassBackdropBox(
     blurRadiusDp: Float,
     modifier: Modifier = Modifier,
     shape: Shape = RectangleShape,
-    tintColor: Color = AppColors.NavBarBg.copy(alpha = 0.62f),
+    tintColor: Color = Color.Unspecified,
     borderColor: Color? = null,
     borderWidth: Dp = 0.6.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
-    var overlayCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val density = LocalDensity.current
+    var overlayRootPos by remember { mutableStateOf(Offset.Zero) }
+    var hasOverlayPos by remember { mutableStateOf(false) }
+
     val safeBlur = blurRadiusDp.coerceIn(7f, 35f)
+    val blurPx = remember(safeBlur, density) { with(density) { safeBlur.dp.toPx() } }
     val supportsGpuBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val resolvedTint = if (tintColor == Color.Unspecified) {
+        AppColors.NavBarBg.copy(alpha = 0.62f)
+    } else {
+        tintColor
+    }
 
     val baseMod = modifier
         .clip(shape)
-        .onGloballyPositioned { overlayCoords = it }
+        .onGloballyPositioned { coords ->
+            if (coords.isAttached) {
+                overlayRootPos = coords.positionInRoot()
+                hasOverlayPos = true
+            }
+        }
 
     val styledMod = if (borderColor != null) {
         baseMod.border(borderWidth, borderColor, shape)
@@ -117,32 +133,32 @@ fun GlassBackdropBox(
             Canvas(
                 modifier = Modifier
                     .matchParentSize()
-                    .blur(safeBlur.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
-            ) {
-                if (glassState.isRecording) return@Canvas
-                val srcCoords = glassState.sourceCoordinates
-                val ovCoords = overlayCoords
-                if (srcCoords != null && ovCoords != null && srcCoords.isAttached && ovCoords.isAttached) {
-                    val srcPos = srcCoords.positionInRoot()
-                    val ovPos = ovCoords.positionInRoot()
-                    val dx = srcPos.x - ovPos.x
-                    val dy = srcPos.y - ovPos.y
-                    runCatching {
-                        translate(left = dx, top = dy) {
-                            drawLayer(glassState.sourceLayer)
+                    .graphicsLayer {
+                        clip = true
+                        if (blurPx > 0.5f) {
+                            renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
                         }
+                    }
+            ) {
+                if (glassState.isRecording || !hasOverlayPos) return@Canvas
+                val srcPos = glassState.sourceRootPos
+                val dx = srcPos.x - overlayRootPos.x
+                val dy = srcPos.y - overlayRootPos.y
+                runCatching {
+                    translate(left = dx, top = dy) {
+                        drawLayer(glassState.sourceLayer)
                     }
                 }
             }
         }
 
-        // Clean dark frosted tint (no white haze gradient wash)
+        // Frosted tint (clean translucent fill, no milky white wash)
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
-                    if (supportsGpuBlur) tintColor
-                    else tintColor.copy(alpha = (tintColor.alpha + 0.24f).coerceAtMost(0.92f))
+                    if (supportsGpuBlur) resolvedTint
+                    else resolvedTint.copy(alpha = (resolvedTint.alpha + 0.24f).coerceAtMost(0.92f))
                 )
         )
 
@@ -225,7 +241,7 @@ fun fastStackBlurBitmap(source: Bitmap, radius: Int): Bitmap {
             gSum -= gOutSum
             bSum -= bOutSum
 
-            var stackStart = stackPointer - r + div
+            val stackStart = stackPointer - r + div
             var sir = stack[stackStart % div]
 
             rOutSum -= sir[0]

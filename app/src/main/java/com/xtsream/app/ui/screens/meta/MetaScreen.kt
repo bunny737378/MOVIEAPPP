@@ -1,5 +1,6 @@
 package com.xtsream.app.ui.screens.meta
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,6 +35,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.xtsream.app.data.BlurSettingsStore
+import com.xtsream.app.data.SubtitlePrefsStore
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
@@ -53,6 +55,7 @@ import com.xtsream.player.model.PlaybackSource
 import com.xtsream.player.model.PlayerEpisodeEntry
 import com.xtsream.player.model.PlayerServerEntry
 import com.xtsream.player.model.PlayerSubtitleSource
+import com.xtsream.player.ui.PlayerPortraitMenuSheet
 import com.xtsream.player.ui.XtreamVideoPlayer
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
@@ -152,6 +155,7 @@ fun MetaScreen(
                         vm.dismissPlayer()
                         onBack()
                     },
+                    onDismissPlayerOnly = { vm.dismissPlayer() },
                     onToggleWatchlist = {
                         val saveItem = MediaCardItem(
                             title = meta.title,
@@ -192,6 +196,7 @@ private fun MetaLoadedContent(
     isSaved: Boolean,
     streamState: StreamSheetState,
     onBack: () -> Unit,
+    onDismissPlayerOnly: () -> Unit,
     onToggleWatchlist: () -> Unit,
     onEpisodeClick: (MetaEpisodeItem) -> Unit,
     onMovieServersClick: () -> Unit,
@@ -207,6 +212,7 @@ private fun MetaLoadedContent(
     val density = LocalDensity.current
     val listState = rememberLazyListState()
     val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
+    val subtitleStyle by SubtitlePrefsStore.subtitleStyle.collectAsState()
     val metaGlassState = rememberGlassBlurState()
     val playerGlassState = rememberGlassBlurState()
 
@@ -215,7 +221,11 @@ private fun MetaLoadedContent(
     }
 
     DisposableEffect(playerEngine) {
-        onDispose { playerEngine.release() }
+        onDispose {
+            playerEngine.clearPlayerCaches()
+            playerEngine.release()
+            ProviderController.clearPlayerTempCaches(context)
+        }
     }
 
     DisposableEffect(lifecycleOwner, playerEngine) {
@@ -235,14 +245,33 @@ private fun MetaLoadedContent(
     var selectedRangeIndex by remember(meta.url, selectedSeasonIndex) { mutableIntStateOf(0) }
     var episodeLayout by remember { mutableStateOf(EpisodeLayoutMode.Detailed) }
     var isPlayerFullscreen by remember(meta.url) { mutableStateOf(false) }
+    var showPortraitMenuSheet by remember(meta.url) { mutableStateOf(false) }
 
     val isPlayerActive = streamState.activeKey != null
-    LaunchedEffect(isPlayerActive) {
+    LaunchedEffect(isPlayerActive, isPlayerFullscreen) {
         if (!isPlayerActive) {
             isPlayerFullscreen = false
+            showPortraitMenuSheet = false
             playerEngine.clear()
+        } else if (isPlayerFullscreen) {
+            showPortraitMenuSheet = false
         }
     }
+
+    // 1st Back while Portrait Menu is open -> close menu sheet
+    BackHandler(enabled = showPortraitMenuSheet && isPlayerActive && !isPlayerFullscreen) {
+        showPortraitMenuSheet = false
+    }
+
+    // Device Back while 16:9 Portrait player is open -> close player & restore banner; 2nd Back exits MetaScreen
+    BackHandler(enabled = isPlayerActive && !isPlayerFullscreen && !showPortraitMenuSheet) {
+        showPortraitMenuSheet = false
+        playerEngine.clearPlayerCaches()
+        ProviderController.clearPlayerTempCaches(context)
+        onDismissPlayerOnly()
+    }
+
+    val playerUiState by playerEngine.uiState.collectAsState()
 
     // Sync selected stream server to pre-buffer without auto-play
     val selectedServer = streamState.selectedServer
@@ -323,21 +352,26 @@ private fun MetaLoadedContent(
 
     val showMinimizedBox = streamState.isMinimized && !streamState.isExpanded
 
-    val playerEpisodes = remember(baseSeasonEpisodes, streamState.activeEpisodeData, meta.backgroundUrl, meta.posterUrl) {
+    // All seasons flattened so Landscape Episodes drawer shows Season selector pills when multiple seasons exist
+    val allPlayerEpisodes = remember(seasons, streamState.activeEpisodeData, meta.backgroundUrl, meta.posterUrl) {
         val fallbackThumb = meta.backgroundUrl ?: meta.posterUrl
-        baseSeasonEpisodes.mapIndexed { idx, ep ->
-            PlayerEpisodeEntry(
-                key = "${idx}_${ep.season}_${ep.number}_${ep.data}",
-                number = ep.number,
-                season = ep.season,
-                title = ep.title,
-                subtitle = ep.runTime?.takeIf { it > 0 }?.let { "${it}m" },
-                thumbnailUrl = ep.posterUrl ?: fallbackThumb,
-                thumbnailHeaders = meta.posterHeaders,
-                isPlaying = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData
-            )
+        seasons.flatMap { season ->
+            season.episodes.mapIndexed { idx, ep ->
+                PlayerEpisodeEntry(
+                    key = "${season.seasonNumber}_${idx}_${ep.season}_${ep.number}_${ep.data}",
+                    number = ep.number,
+                    season = ep.season ?: season.seasonNumber,
+                    title = ep.title,
+                    subtitle = ep.runTime?.takeIf { it > 0 }?.let { "${it}m" },
+                    thumbnailUrl = ep.posterUrl ?: fallbackThumb,
+                    thumbnailHeaders = meta.posterHeaders,
+                    isPlaying = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData
+                )
+            }
         }
     }
+
+    val allEpisodesFlat = remember(seasons) { seasons.flatMap { it.episodes } }
 
     val playerServers = remember(streamState.servers, selectedServer?.id) {
         streamState.servers.map { srv ->
@@ -372,12 +406,14 @@ private fun MetaLoadedContent(
         }
     }
 
-    // Preserves the exact PlayerView/TextureView instance seamlessly across Portrait <-> Fullscreen Landscape transitions
     val currentFullscreenState by rememberUpdatedState(isPlayerFullscreen)
-    val currentEpisodesState by rememberUpdatedState(playerEpisodes)
+    val currentEpisodesState by rememberUpdatedState(allPlayerEpisodes)
     val currentServersState by rememberUpdatedState(playerServers)
-    val currentBaseSeasonEpsState by rememberUpdatedState(baseSeasonEpisodes)
+    val currentAllEpsState by rememberUpdatedState(allEpisodesFlat)
+    val currentSeasonsState by rememberUpdatedState(seasons)
     val currentBlurRadius by rememberUpdatedState(blurRadius)
+    val currentSubtitleStyle by rememberUpdatedState(subtitleStyle)
+    val currentNavBg by rememberUpdatedState(AppColors.NavBarBg)
 
     val sharedVideoPlayer = remember(playerEngine, playerGlassState) {
         movableContentOf {
@@ -386,12 +422,13 @@ private fun MetaLoadedContent(
                 isFullscreen = currentFullscreenState,
                 episodes = currentEpisodesState,
                 servers = currentServersState,
+                subtitleStyle = currentSubtitleStyle,
                 glassContainer = { mod, shape, content ->
                     GlassBackdropBox(
                         glassState = playerGlassState,
                         blurRadiusDp = currentBlurRadius,
                         shape = shape,
-                        tintColor = AppColors.NavBarBg.copy(alpha = 0.68f),
+                        tintColor = currentNavBg.copy(alpha = 0.68f),
                         borderColor = Color.White.copy(alpha = 0.22f),
                         modifier = mod,
                         content = content
@@ -399,11 +436,21 @@ private fun MetaLoadedContent(
                 },
                 surfaceModifier = Modifier.glassBlurSource(playerGlassState),
                 onFullscreenChange = { isPlayerFullscreen = it },
-                onPortraitBack = onBack,
+                onPortraitBack = {
+                    // Player top-left `<` back arrow in Portrait exits MetaScreen cleanly
+                    showPortraitMenuSheet = false
+                    playerEngine.clearPlayerCaches()
+                    ProviderController.clearPlayerTempCaches(context)
+                    onBack()
+                },
+                onOpenPortraitMenu = { showPortraitMenuSheet = true },
                 onSelectEpisode = { entry ->
-                    val targetEp = currentBaseSeasonEpsState.firstOrNull { it.number == entry.number && it.season == entry.season }
-                        ?: currentBaseSeasonEpsState.firstOrNull { it.title == entry.title }
+                    val targetEp = currentAllEpsState.firstOrNull {
+                        it.number == entry.number && (it.season == entry.season || entry.season == null)
+                    } ?: currentAllEpsState.firstOrNull { it.title == entry.title }
                     if (targetEp != null) {
+                        val sIdx = currentSeasonsState.indexOfFirst { s -> s.episodes.contains(targetEp) }
+                        if (sIdx >= 0) selectedSeasonIndex = sIdx
                         onEpisodeClick(targetEp)
                     }
                 },
@@ -425,159 +472,164 @@ private fun MetaLoadedContent(
             }
         }
 
-        // Scrollable Meta feed captured by sibling metaGlassState for MetaStickyTopBar blur
-        LazyColumn(
-            state = listState,
+        // Background + LazyColumn wrapped inside glassBlurSource so RenderEffect always has solid backing pixels
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .glassBlurSource(metaGlassState)
-                .navigationBarsPadding(),
-            contentPadding = PaddingValues(bottom = if (showMinimizedBox) 96.dp else 36.dp)
+                .background(AppColors.Background)
         ) {
-            item(key = "hero_backdrop") {
-                if (isPlayerActive) {
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(bannerHeight)
-                            .background(Color.Black)
-                    )
-                } else {
-                    MetaTopBanner(
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(bottom = if (showMinimizedBox) 96.dp else 36.dp)
+            ) {
+                item(key = "hero_backdrop") {
+                    if (isPlayerActive) {
+                        Spacer(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(bannerHeight)
+                                .background(Color.Black)
+                        )
+                    } else {
+                        MetaTopBanner(
+                            meta = meta,
+                            fallbackPoster = fallbackItem.posterUrl,
+                            bannerHeight = bannerHeight,
+                            onBack = onBack
+                        )
+                    }
+                }
+
+                item(key = "title_and_actions") {
+                    MetaTitleAndActions(
                         meta = meta,
-                        fallbackPoster = fallbackItem.posterUrl,
-                        bannerHeight = bannerHeight,
-                        onBack = onBack
+                        isSaved = isSaved,
+                        hasEpisodes = hasEpisodes,
+                        onToggleWatchlist = onToggleWatchlist,
+                        onOpenDescription = {
+                            if (streamState.isExpanded) onMinimizeStreams()
+                            activePanel = ActiveMetaPanel.Description
+                        },
+                        onSeeDownloads = { /* Intentional no-op */ },
+                        onMovieServersClick = {
+                            activePanel = ActiveMetaPanel.None
+                            onMovieServersClick()
+                        }
                     )
                 }
-            }
 
-            item(key = "title_and_actions") {
-                MetaTitleAndActions(
-                    meta = meta,
-                    isSaved = isSaved,
-                    hasEpisodes = hasEpisodes,
-                    onToggleWatchlist = onToggleWatchlist,
-                    onOpenDescription = {
-                        if (streamState.isExpanded) onMinimizeStreams()
-                        activePanel = ActiveMetaPanel.Description
-                    },
-                    onSeeDownloads = { /* Intentional no-op per design */ },
-                    onMovieServersClick = {
-                        activePanel = ActiveMetaPanel.None
-                        onMovieServersClick()
+                if (hasEpisodes) {
+                    item(key = "seasons_and_episodes_header") {
+                        MetaSeasonsAndEpisodesHeader(
+                            seasons = seasons,
+                            selectedSeasonIndex = safeSeasonIndex,
+                            episodeCount = baseSeasonEpisodes.size,
+                            rawChunksCount = rawEpisodeChunks.size,
+                            selectedRangeIndex = safeRangeIndex,
+                            chunkSize = chunkSize,
+                            episodeLayout = episodeLayout,
+                            onSelectSeason = { idx ->
+                                selectedSeasonIndex = idx
+                                selectedRangeIndex = 0
+                            },
+                            onOpenRangePicker = {
+                                if (streamState.isExpanded) onMinimizeStreams()
+                                activePanel = ActiveMetaPanel.Range
+                            },
+                            onToggleLayout = {
+                                episodeLayout = if (episodeLayout == EpisodeLayoutMode.Detailed) {
+                                    EpisodeLayoutMode.Grid
+                                } else {
+                                    EpisodeLayoutMode.Detailed
+                                }
+                            }
+                        )
                     }
-                )
-            }
 
-            if (hasEpisodes) {
-                item(key = "seasons_and_episodes_header") {
-                    MetaSeasonsAndEpisodesHeader(
-                        seasons = seasons,
-                        selectedSeasonIndex = safeSeasonIndex,
-                        episodeCount = baseSeasonEpisodes.size,
-                        rawChunksCount = rawEpisodeChunks.size,
-                        selectedRangeIndex = safeRangeIndex,
-                        chunkSize = chunkSize,
-                        episodeLayout = episodeLayout,
-                        onSelectSeason = { idx ->
-                            selectedSeasonIndex = idx
-                            selectedRangeIndex = 0
-                        },
-                        onOpenRangePicker = {
-                            if (streamState.isExpanded) onMinimizeStreams()
-                            activePanel = ActiveMetaPanel.Range
-                        },
-                        onToggleLayout = {
-                            episodeLayout = if (episodeLayout == EpisodeLayoutMode.Detailed) {
-                                EpisodeLayoutMode.Grid
-                            } else {
-                                EpisodeLayoutMode.Detailed
+                    when (episodeLayout) {
+                        EpisodeLayoutMode.Detailed -> {
+                            itemsIndexed(
+                                items = visibleEpisodes,
+                                key = { idx, it -> "ep_det_${idx}_${it.season}_${it.number}_${it.data}" }
+                            ) { _, ep ->
+                                DetailedEpisodeRow(
+                                    episode = ep,
+                                    fallbackPoster = meta.backgroundUrl ?: meta.posterUrl,
+                                    headers = meta.posterHeaders,
+                                    isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
+                                    onClick = {
+                                        activePanel = ActiveMetaPanel.None
+                                        onEpisodeClick(ep)
+                                    }
+                                )
                             }
                         }
-                    )
-                }
 
-                when (episodeLayout) {
-                    EpisodeLayoutMode.Detailed -> {
-                        itemsIndexed(
-                            items = visibleEpisodes,
-                            key = { idx, it -> "ep_det_${idx}_${it.season}_${it.number}_${it.data}" }
-                        ) { _, ep ->
-                            DetailedEpisodeRow(
-                                episode = ep,
-                                fallbackPoster = meta.backgroundUrl ?: meta.posterUrl,
-                                headers = meta.posterHeaders,
-                                isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
-                                onClick = {
-                                    activePanel = ActiveMetaPanel.None
-                                    onEpisodeClick(ep)
-                                }
-                            )
-                        }
-                    }
-
-                    EpisodeLayoutMode.Grid -> {
-                        val gridRows = visibleEpisodes.chunked(5)
-                        items(gridRows.size, key = { "ep_grid_$it" }) { rowIdx ->
-                            EpisodeNumberGridRow(
-                                rowEpisodes = gridRows[rowIdx],
-                                activeEpisodeData = streamState.activeEpisodeData,
-                                onEpisodeClick = { ep ->
-                                    activePanel = ActiveMetaPanel.None
-                                    onEpisodeClick(ep)
-                                }
-                            )
-                        }
-                    }
-                }
-            }
-
-            if (meta.recommendations.isNotEmpty()) {
-                item(key = "recommendations_carousel") {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 24.dp)
-                    ) {
-                        Text(
-                            text = "More Like This",
-                            color = AppColors.TextPrimary,
-                            fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        )
-                        Spacer(modifier = Modifier.height(12.dp))
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = 16.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            itemsIndexed(meta.recommendations, key = { idx, it -> "rec_${idx}_${it.url}" }) { _, rec ->
-                                PosterCard(
-                                    item = rec,
-                                    modifier = Modifier.width(118.dp),
-                                    onClick = { bounds -> onMediaClick(rec, bounds) }
+                        EpisodeLayoutMode.Grid -> {
+                            val gridRows = visibleEpisodes.chunked(5)
+                            items(gridRows.size, key = { "ep_grid_$it" }) { rowIdx ->
+                                EpisodeNumberGridRow(
+                                    rowEpisodes = gridRows[rowIdx],
+                                    activeEpisodeData = streamState.activeEpisodeData,
+                                    onEpisodeClick = { ep ->
+                                        activePanel = ActiveMetaPanel.None
+                                        onEpisodeClick(ep)
+                                    }
                                 )
                             }
                         }
                     }
                 }
+
+                if (meta.recommendations.isNotEmpty()) {
+                    item(key = "recommendations_carousel") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 24.dp)
+                        ) {
+                            Text(
+                                text = "More Like This",
+                                color = AppColors.TextPrimary,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                itemsIndexed(meta.recommendations, key = { idx, it -> "rec_${idx}_${it.url}" }) { _, rec ->
+                                    PosterCard(
+                                        item = rec,
+                                        modifier = Modifier.width(118.dp),
+                                        onClick = { bounds -> onMediaClick(rec, bounds) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
 
-        // Frosted Glass Sticky Top Bar (shown only when inline 16:9 video player isn't pinned at top)
-        if (!isPlayerActive && stickyRevealProgress > 0.04f && activePanel == ActiveMetaPanel.None) {
-            MetaStickyTopBar(
-                title = meta.title,
-                isSaved = isSaved,
-                revealProgress = stickyRevealProgress,
-                glassState = metaGlassState,
-                blurRadiusDp = blurRadius,
-                onBack = onBack,
-                onToggleWatchlist = onToggleWatchlist,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
-        }
+        // Permanently composed Sticky Glass Top Bar (never unmounts, so blur never resets to 0!)
+        val showStickyBar = !isPlayerActive && activePanel == ActiveMetaPanel.None
+        MetaStickyTopBar(
+            title = meta.title,
+            isSaved = isSaved,
+            revealProgress = if (showStickyBar) stickyRevealProgress else 0f,
+            glassState = metaGlassState,
+            blurRadiusDp = blurRadius,
+            onBack = onBack,
+            onToggleWatchlist = onToggleWatchlist,
+            modifier = Modifier.align(Alignment.TopCenter)
+        )
 
         // Pinned Top 16:9 Embedded Video Player (stays locked to top above the Servers sheet)
         if (isPlayerActive && !isPlayerFullscreen) {
@@ -691,6 +743,23 @@ private fun MetaLoadedContent(
             )
         }
 
+        // Portrait Menu Bottom Sheet rendered BELOW the 16:9 player box (outside the small video frame)
+        if (showPortraitMenuSheet && isPlayerActive && !isPlayerFullscreen) {
+            PlayerPortraitMenuSheet(
+                state = playerUiState,
+                onSelectVideoTrack = { playerEngine.selectVideoTrack(it) },
+                onSelectAudioTrack = { playerEngine.selectAudioTrack(it) },
+                onSelectSubtitleTrack = { playerEngine.selectSubtitleTrack(it) },
+                onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
+                onCycleResizeMode = { playerEngine.cycleResizeMode() },
+                onDismiss = { showPortraitMenuSheet = false },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(top = bannerHeight)
+                    .navigationBarsPadding()
+            )
+        }
+
         // Fullscreen Landscape Player Overlay
         if (isPlayerActive && isPlayerFullscreen) {
             Box(
@@ -720,14 +789,18 @@ private fun MetaStickyTopBar(
     onToggleWatchlist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val barAlpha = ((revealProgress - 0.04f) / 0.56f).coerceIn(0f, 1f)
+    val isInteractive = barAlpha > 0.25f
+
     GlassBackdropBox(
         glassState = glassState,
         blurRadiusDp = blurRadiusDp,
-        tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
+        tintColor = AppColors.NavBarBg.copy(alpha = 0.62f),
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
-                alpha = ((revealProgress - 0.04f) / 0.60f).coerceIn(0f, 1f)
+                alpha = barAlpha
+                translationY = if (barAlpha <= 0.01f) -180f else 0f
             }
             .testTag("meta_sticky_glass_top_bar")
     ) {
@@ -741,13 +814,14 @@ private fun MetaStickyTopBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(
-                    onClick = onBack,
+                    onClick = { if (isInteractive) onBack() },
+                    enabled = isInteractive,
                     modifier = Modifier.testTag("meta_sticky_back_button")
                 ) {
                     Icon(
                         imageVector = AppIcons.ChevronBack,
                         contentDescription = "Back",
-                        tint = Color.White,
+                        tint = AppColors.TextPrimary,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -756,7 +830,7 @@ private fun MetaStickyTopBar(
 
                 Text(
                     text = title,
-                    color = Color.White,
+                    color = AppColors.TextPrimary,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1,
@@ -765,20 +839,21 @@ private fun MetaStickyTopBar(
                 )
 
                 IconButton(
-                    onClick = onToggleWatchlist,
+                    onClick = { if (isInteractive) onToggleWatchlist() },
+                    enabled = isInteractive,
                     modifier = Modifier.testTag("meta_sticky_save_button")
                 ) {
                     Icon(
                         imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                         contentDescription = "Save to Library",
-                        tint = Color.White,
+                        tint = AppColors.TextPrimary,
                         modifier = Modifier.size(21.dp)
                     )
                 }
             }
             HorizontalDivider(
                 thickness = 0.6.dp,
-                color = Color.White.copy(alpha = 0.14f)
+                color = AppColors.Divider
             )
         }
     }

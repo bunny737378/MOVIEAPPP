@@ -159,6 +159,14 @@ object ProviderController {
     fun clearCacheCategory(context: Context, category: CacheCategory): Long =
         ExtensionController.clearCacheCategory(context, category)
 
+    fun clearMetaItemCache(urls: Collection<String>) {
+        ExtensionController.clearMetaItemCache(urls)
+    }
+
+    fun clearPlayerTempCaches(context: Context) {
+        ExtensionController.clearPlayerTempCaches(context)
+    }
+
     fun cancelRepoPreload() {
         ExtensionController.cancelRepoPreload()
     }

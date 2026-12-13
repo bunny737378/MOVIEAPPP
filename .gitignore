@@ -1,0 +1,22 @@
+# Gradle & Build outputs
+.gradle/
+build/
+*/build/
+.cxx/
+*/.cxx/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# IDE & OS
+.idea/
+*.iml
+.DS_Store
+local.properties
+
+# Prebuilt Newffmmmmm FFmpeg/libmpv native binaries & headers (downloaded in CI)
+player/src/main/jniLibs/
+player/src/main/cpp/include/
+*.zip

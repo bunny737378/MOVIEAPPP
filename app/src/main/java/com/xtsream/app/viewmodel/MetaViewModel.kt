@@ -127,7 +127,7 @@ class MetaViewModel : ViewModel() {
         val epKey = "ep::${meta.apiKey}::${episode.season}::${episode.number}::${episode.data}"
         val current = _streamState.value
         if (!forceReload && current.activeKey == epKey && (current.isLoading || current.servers.isNotEmpty())) {
-            _streamState.update { it.copy(isExpanded = true, isMinimized = false) }
+            _streamState.update { it.copy(isExpanded = false, isMinimized = true) }
             return
         }
 
@@ -140,7 +140,8 @@ class MetaViewModel : ViewModel() {
             barLabel = barLabel,
             subtitle = episode.title,
             meta = meta,
-            episode = episode
+            episode = episode,
+            expandOnStart = false
         )
     }
 
@@ -160,7 +161,8 @@ class MetaViewModel : ViewModel() {
             barLabel = "Movie",
             subtitle = meta.title,
             meta = meta,
-            episode = null
+            episode = null,
+            expandOnStart = true
         )
     }
 
@@ -217,7 +219,8 @@ class MetaViewModel : ViewModel() {
         barLabel: String,
         subtitle: String,
         meta: MetaUiData,
-        episode: MetaEpisodeItem?
+        episode: MetaEpisodeItem?,
+        expandOnStart: Boolean
     ) {
         val myStreamId = streamRequestCounter.incrementAndGet()
         streamJob?.cancel()
@@ -228,8 +231,8 @@ class MetaViewModel : ViewModel() {
             activeEpisodeData = activeEpisodeData,
             barLabel = barLabel,
             subtitle = subtitle,
-            isExpanded = true,
-            isMinimized = false,
+            isExpanded = expandOnStart,
+            isMinimized = !expandOnStart,
             isLoading = true,
             servers = emptyList(),
             selectedServer = null,

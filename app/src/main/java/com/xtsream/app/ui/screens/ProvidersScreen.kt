@@ -320,7 +320,7 @@ fun ProvidersScreen(
                             .height(42.dp)
                             .clip(RoundedCornerShape(12.dp))
                             .background(AppColors.SurfaceCard)
-                            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -401,7 +401,7 @@ fun ProvidersScreen(
                 .padding(bottom = 12.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.SurfaceCard)
-                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -719,7 +719,7 @@ fun ProvidersScreen(
                             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
                             .border(
                                 width = if (selected) 0.dp else 0.6.dp,
-                                color = if (selected) Color.Transparent else Color.White.copy(alpha = 0.08f),
+                                color = if (selected) Color.Transparent else AppColors.BorderSubtle,
                                 shape = RoundedCornerShape(50)
                             )
                             .clickable { selectedStremioCategory = category }

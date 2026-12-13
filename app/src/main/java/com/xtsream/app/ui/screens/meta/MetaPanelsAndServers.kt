@@ -206,7 +206,7 @@ internal fun HardDockedPanel(
 
                     HorizontalDivider(
                         thickness = 0.75.dp,
-                        color = Color.White.copy(alpha = 0.22f)
+                        color = AppColors.Divider
                     )
                 }
 
@@ -253,7 +253,7 @@ internal fun DescriptionPanelBody(
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                    .border(0.75.dp, AppColors.BorderSubtle, RoundedCornerShape(10.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 if (!posterUrl.isNullOrBlank()) {
@@ -325,7 +325,7 @@ internal fun DescriptionPanelBody(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(AppColors.SurfaceCard)
-                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(50))
                                 .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -348,7 +348,7 @@ internal fun DescriptionPanelBody(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -375,7 +375,7 @@ internal fun DescriptionPanelBody(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 detailRows.forEachIndexed { index, (label, value) ->
@@ -404,7 +404,7 @@ internal fun DescriptionPanelBody(
                         )
                     }
                     if (index < detailRows.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.10f))
+                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
                     }
                 }
             }
@@ -472,7 +472,7 @@ internal fun RangeGridPanelBody(
                             .background(if (selected) AppColors.Primary else Color.Transparent)
                             .border(
                                 width = if (selected) 0.dp else 0.8.dp,
-                                color = if (selected) Color.Transparent else Color.White.copy(alpha = 0.24f),
+                                color = if (selected) Color.Transparent else AppColors.Border,
                                 shape = RoundedCornerShape(10.dp)
                             )
                             .clickable { onSelectRange(chunkIdx) }
@@ -515,7 +515,7 @@ internal fun MinimizedStreamFloatingBox(
             .clip(RoundedCornerShape(12.dp))
             .background(AppColors.SurfaceElevated)
             .border(
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.22f)),
+                border = BorderStroke(0.8.dp, AppColors.Border),
                 shape = RoundedCornerShape(12.dp)
             )
             .clickable { onExpand() }
@@ -614,7 +614,7 @@ internal fun StreamServersPanelBody(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.12f))
+            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
         }
 
         when {
@@ -687,7 +687,7 @@ internal fun StreamServersPanelBody(
                             HorizontalDivider(
                                 modifier = Modifier.padding(horizontal = 18.dp),
                                 thickness = 0.5.dp,
-                                color = Color.White.copy(alpha = 0.08f)
+                                color = AppColors.Divider
                             )
                         }
                     }
@@ -716,7 +716,7 @@ private fun ServerFilterDropdownPill(
                 .background(if (isActive) AppColors.Primary else AppColors.SurfaceCard)
                 .border(
                     width = if (isActive) 0.dp else 0.75.dp,
-                    color = if (isActive) Color.Transparent else Color.White.copy(alpha = 0.22f),
+                    color = if (isActive) Color.Transparent else AppColors.Border,
                     shape = RoundedCornerShape(50)
                 )
                 .clickable { expanded = true }
@@ -815,7 +815,7 @@ private fun StreamServerRow(
         ) {
             AutoFitSingleLineText(
                 text = server.name,
-                color = if (isSelected) Color.White else AppColors.TextPrimary,
+                color = if (isSelected) AppColors.Accent else AppColors.TextPrimary,
                 maxFontSizeSp = 13f,
                 minFontSizeSp = 9f,
                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
@@ -866,7 +866,7 @@ private fun StreamServerRow(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
-                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .border(0.6.dp, AppColors.Border, RoundedCornerShape(50))
                         .padding(horizontal = 7.dp, vertical = 1.5.dp)
                 ) {
                     Text(
@@ -883,7 +883,7 @@ private fun StreamServerRow(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                    .border(0.6.dp, AppColors.Border, RoundedCornerShape(50))
                     .padding(horizontal = 7.dp, vertical = 1.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(3.dp)

@@ -18,6 +18,7 @@ import com.lagradost.cloudstream3.network.cancelAllOkHttpTraffic
 import com.lagradost.cloudstream3.network.clearSharedHttpCache
 import com.lagradost.cloudstream3.network.getHttpCacheSizeBytes
 import com.lagradost.cloudstream3.network.initClient
+import com.lagradost.cloudstream3.network.removeCachedUrl
 import com.xtsream.provider.data.CacheBreakdown
 import com.xtsream.provider.data.CacheCategory
 import kotlinx.coroutines.Job
@@ -1266,4 +1267,22 @@ object ExtensionController {
 
     fun clearHttpCache(context: Context): Long =
         clearCacheCategory(context, CacheCategory.HttpNetwork)
+
+    fun clearMetaItemCache(urls: Collection<String>) {
+        urls.forEach { u ->
+            if (u.isNotBlank()) removeCachedUrl(u)
+        }
+    }
+
+    fun clearPlayerTempCaches(context: Context) {
+        val appCtx = context.applicationContext
+        runCatching {
+            appCtx.cacheDir.listFiles()?.forEach { f ->
+                val name = f.name.lowercase()
+                if (name.contains("exo") || name.contains("mpv") || name.contains("media3") || name.contains("player_tmp")) {
+                    f.deleteRecursively()
+                }
+            }
+        }
+    }
 }

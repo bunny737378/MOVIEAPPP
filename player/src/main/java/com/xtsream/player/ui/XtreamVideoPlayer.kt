@@ -28,10 +28,11 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.xtsream.player.engine.XtreamPlayerEngine
 import com.xtsream.player.model.PlayerEpisodeEntry
 import com.xtsream.player.model.PlayerServerEntry
+import com.xtsream.player.model.PlayerSubtitleStyle
 
 internal enum class ActivePlayerDrawer {
     None,
-    Settings,
+    Adjust,
     Episodes,
     Servers
 }
@@ -43,10 +44,12 @@ fun XtreamVideoPlayer(
     episodes: List<PlayerEpisodeEntry>,
     servers: List<PlayerServerEntry>,
     glassContainer: PlayerGlassContainer,
+    subtitleStyle: PlayerSubtitleStyle = PlayerSubtitleStyle(),
     surfaceModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
     onFullscreenChange: (Boolean) -> Unit,
     onPortraitBack: () -> Unit,
+    onOpenPortraitMenu: () -> Unit = {},
     onSelectEpisode: (PlayerEpisodeEntry) -> Unit,
     onSelectServer: (String) -> Unit
 ) {
@@ -64,9 +67,7 @@ fun XtreamVideoPlayer(
     LaunchedEffect(isFullscreen) {
         if (!isFullscreen) {
             isLocked = false
-            if (activeDrawer == ActivePlayerDrawer.Episodes || activeDrawer == ActivePlayerDrawer.Servers) {
-                activeDrawer = ActivePlayerDrawer.None
-            }
+            activeDrawer = ActivePlayerDrawer.None
         }
     }
 
@@ -128,8 +129,15 @@ fun XtreamVideoPlayer(
     ) {
         PlayerSurface(
             exoPlayer = engine.exoPlayer,
+            backendMode = state.backendMode,
             resizeMode = state.resizeMode,
+            subtitleStyle = subtitleStyle,
+            subtitlesEnabled = state.subtitlesEnabled,
+            ffmpegSubtitleText = state.activeFfmpegSubText,
             isPlaying = state.isPlaying,
+            onAttachFfmpegSurface = engine::attachFfmpegSurface,
+            onFfmpegSurfaceChanged = engine::onFfmpegSurfaceChanged,
+            onDetachFfmpegSurface = engine::detachFfmpegSurface,
             modifier = surfaceModifier.fillMaxSize()
         )
 
@@ -170,47 +178,51 @@ fun XtreamVideoPlayer(
             onToggleFullscreen = { onFullscreenChange(!isFullscreen) },
             onToggleLock = { isLocked = !isLocked },
             onCycleResizeMode = { engine.cycleResizeMode() },
-            onToggleSubtitles = { engine.toggleSubtitles() },
-            onOpenSettings = { activeDrawer = ActivePlayerDrawer.Settings },
+            onOpenSettings = {
+                if (isFullscreen) {
+                    activeDrawer = ActivePlayerDrawer.Adjust
+                } else {
+                    onOpenPortraitMenu()
+                }
+            },
             onOpenEpisodes = { activeDrawer = ActivePlayerDrawer.Episodes },
             onOpenServers = { activeDrawer = ActivePlayerDrawer.Servers }
         )
 
-        when (activeDrawer) {
-            ActivePlayerDrawer.Settings -> {
-                PlayerSettingsGlassMenu(
-                    state = state,
-                    servers = servers,
-                    isFullscreen = isFullscreen,
-                    glassContainer = glassContainer,
-                    onSelectVideoTrack = { engine.selectVideoTrack(it) },
-                    onSelectSpeed = { engine.setPlaybackSpeed(it) },
-                    onSelectAudioTrack = { engine.selectAudioTrack(it) },
-                    onSelectSubtitleTrack = { engine.selectSubtitleTrack(it) },
-                    onSelectServer = onSelectServer,
-                    onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                )
-            }
+        if (isFullscreen) {
+            when (activeDrawer) {
+                ActivePlayerDrawer.Adjust -> {
+                    PlayerLandscapeAdjustDrawer(
+                        state = state,
+                        glassContainer = glassContainer,
+                        onSelectVideoTrack = { engine.selectVideoTrack(it) },
+                        onSelectAudioTrack = { engine.selectAudioTrack(it) },
+                        onSelectSubtitleTrack = { engine.selectSubtitleTrack(it) },
+                        onSelectSpeed = { engine.setPlaybackSpeed(it) },
+                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+                    )
+                }
 
-            ActivePlayerDrawer.Episodes -> {
-                PlayerLandscapeEpisodesDrawer(
-                    episodes = episodes,
-                    glassContainer = glassContainer,
-                    onSelectEpisode = onSelectEpisode,
-                    onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                )
-            }
+                ActivePlayerDrawer.Episodes -> {
+                    PlayerLandscapeEpisodesDrawer(
+                        episodes = episodes,
+                        glassContainer = glassContainer,
+                        onSelectEpisode = onSelectEpisode,
+                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+                    )
+                }
 
-            ActivePlayerDrawer.Servers -> {
-                PlayerLandscapeServersDrawer(
-                    servers = servers,
-                    glassContainer = glassContainer,
-                    onSelectServer = onSelectServer,
-                    onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                )
-            }
+                ActivePlayerDrawer.Servers -> {
+                    PlayerLandscapeServersDrawer(
+                        servers = servers,
+                        glassContainer = glassContainer,
+                        onSelectServer = onSelectServer,
+                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+                    )
+                }
 
-            ActivePlayerDrawer.None -> Unit
+                ActivePlayerDrawer.None -> Unit
+            }
         }
     }
 }

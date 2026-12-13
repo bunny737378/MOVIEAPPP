@@ -19,7 +19,23 @@ data class PlaybackSource(
     val qualityLabel: String = "",
     val audioTag: String? = null,
     val typeBadge: String = "",
-    val externalSubtitles: List<PlayerSubtitleSource> = emptyList()
+    val externalSubtitles: List<PlayerSubtitleSource> = emptyList(),
+    val isLocalFile: Boolean = false
+)
+
+enum class PlayerBackendMode(val label: String) {
+    MEDIA3_EXO("MediaCodec"),
+    FFMPEG_MPV("FFmpeg")
+}
+
+data class PlayerSubtitleStyle(
+    val fontSizeSp: Float = 17f,
+    val textColorArgb: Long = 0xFFFFFFFFL,
+    val backgroundColorArgb: Long = 0xFF0C0C10L,
+    val backgroundAlpha: Float = 0.45f,
+    val bold: Boolean = false,
+    val edgeShadow: Boolean = true,
+    val bottomPaddingDp: Float = 18f
 )
 
 data class PlayerTrackOption(
@@ -37,10 +53,7 @@ data class PlayerTrackOption(
 enum class PlayerResizeMode(val label: String) {
     FIT("Fit"),
     FILL("Fill"),
-    ZOOM("Crop"),
-    RATIO_16_9("16:9"),
-    RATIO_1_1("1:1"),
-    RATIO_4_3("4:3");
+    ZOOM("Crop");
 
     fun next(): PlayerResizeMode {
         val all = entries
@@ -72,10 +85,12 @@ data class PlayerServerEntry(
 
 data class PlayerUiState(
     val activeSource: PlaybackSource? = null,
+    val backendMode: PlayerBackendMode = PlayerBackendMode.MEDIA3_EXO,
     val isPrepared: Boolean = false,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val hasUserStarted: Boolean = false,
+    val hasEnded: Boolean = false,
     val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
@@ -88,6 +103,7 @@ data class PlayerUiState(
     val subtitleTracks: List<PlayerTrackOption> = emptyList(),
     val selectedSubtitleTrackId: String? = null,
     val subtitlesEnabled: Boolean = true,
+    val activeFfmpegSubText: String = "",
     val errorMessage: String? = null,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0

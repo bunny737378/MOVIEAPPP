@@ -64,7 +64,7 @@ internal fun SourceAddInputBar(
                 .height(44.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.SurfaceCard)
-                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -190,7 +190,7 @@ internal fun RepositoryFlatItem(
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
     ) {
         Row(
             modifier = Modifier
@@ -269,7 +269,7 @@ internal fun RepositoryFlatItem(
                     .fillMaxWidth()
                     .background(AppColors.Surface)
             ) {
-                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.08f))
+                HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderSubtle)
                 if (isLoading && plugins.isEmpty()) {
                     Row(
                         modifier = Modifier
@@ -486,7 +486,7 @@ internal fun SitePluginFlatRow(
         HorizontalDivider(
             modifier = Modifier.padding(start = 62.dp, end = 14.dp),
             thickness = 0.5.dp,
-            color = Color.White.copy(alpha = 0.06f)
+            color = AppColors.BorderSubtle
         )
     }
 }
@@ -505,7 +505,7 @@ internal fun InstalledExtensionFlatRow(
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -616,7 +616,7 @@ internal fun StremioAddonFlatRow(
             .padding(horizontal = 16.dp, vertical = 5.dp)
             .clip(RoundedCornerShape(14.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(14.dp))
+            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {

@@ -125,7 +125,7 @@ fun BlurSettingsScreen(
                     .background(AppColors.SurfaceCard)
                     .border(
                         width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.16f),
+                        color = AppColors.Border,
                         shape = RoundedCornerShape(18.dp)
                     )
                     .testTag("blur_preview_box")
@@ -197,8 +197,8 @@ fun BlurSettingsScreen(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(Color.White.copy(alpha = 0.14f))
-                                .border(0.75.dp, Color.White.copy(alpha = 0.25f), RoundedCornerShape(50))
+                                .background(AppColors.SurfaceElevated.copy(alpha = 0.85f))
+                                .border(0.75.dp, AppColors.Border, RoundedCornerShape(50))
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(

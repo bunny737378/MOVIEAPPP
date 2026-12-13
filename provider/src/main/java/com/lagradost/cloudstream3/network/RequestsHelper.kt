@@ -58,6 +58,19 @@ fun clearSharedHttpCache(context: Context? = null): Long {
     return before
 }
 
+fun removeCachedUrl(url: String) {
+    val target = url.trim()
+    if (target.isBlank()) return
+    runCatching {
+        val iter = sharedHttpCache?.urls() ?: return
+        while (iter.hasNext()) {
+            if (iter.next() == target) {
+                iter.remove()
+            }
+        }
+    }
+}
+
 fun cancelAllOkHttpTraffic() {
     runCatching {
         com.lagradost.cloudstream3.app.baseClient.dispatcher.cancelAll()

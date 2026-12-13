@@ -1,12 +1,8 @@
 package com.xtsream.app.ui.screens
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -156,6 +152,7 @@ fun HomeScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .glassBlurSource(homeGlassState)
+                .background(AppColors.Background)
         ) {
             when {
                 isBooting -> {
@@ -250,100 +247,114 @@ fun HomeScreen(
             }
         }
 
-        // Auto-hiding Top Bar — transparent gradient over top hero, genuine frosted GlassBackdropBox when scrolled past hero
+        // Auto-hiding Top Bar — permanently mounted GlassBackdropBox + animated translation/alpha so blur NEVER resets to 0
         if (loadedProviders.isNotEmpty()) {
-            AnimatedVisibility(
-                visible = barsVisible,
-                enter = slideInVertically(initialOffsetY = { -it }, animationSpec = tween(200)) + fadeIn(tween(180)),
-                exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(200)) + fadeOut(tween(160)),
-                modifier = Modifier.align(Alignment.TopCenter)
+            var topBarHeightPx by remember { mutableFloatStateOf(0f) }
+            val topHiddenFraction by animateFloatAsState(
+                targetValue = if (barsVisible) 0f else 1f,
+                animationSpec = tween(durationMillis = 200),
+                label = "homeTopBarSlide"
+            )
+            val glassRevealAlpha by animateFloatAsState(
+                targetValue = if (isScrolledPastHero) 1f else 0f,
+                animationSpec = tween(durationMillis = 200),
+                label = "homeTopBarGlassAlpha"
+            )
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .onSizeChanged { topBarHeightPx = it.height.toFloat() }
+                    .graphicsLayer {
+                        translationY = -topBarHeightPx * topHiddenFraction
+                        alpha = (1f - topHiddenFraction).coerceIn(0f, 1f)
+                    }
             ) {
-                val topBarInner: @Composable () -> Unit = {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .statusBarsPadding()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .testTag("home_provider_picker_button")
-                                    .clickable(
-                                        interactionSource = remember { MutableInteractionSource() },
-                                        indication = null
-                                    ) { showProviderPicker = true }
-                                    .padding(vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = activeProvider?.shortDisplayName ?: "Select Provider",
-                                    color = AppColors.Primary,
-                                    fontSize = 19.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 240.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Icon(
-                                    imageVector = AppIcons.ChevronDown,
-                                    contentDescription = "Switch provider",
-                                    tint = AppColors.TextSecondary,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-
-                            Spacer(modifier = Modifier.weight(1f))
-
-                            IconButton(
-                                onClick = { activeProvider?.let { onSearchActiveProvider(it) } },
-                                modifier = Modifier
-                                    .size(38.dp)
-                                    .testTag("home_search_provider_button")
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Search,
-                                    contentDescription = "Search this provider",
-                                    tint = AppColors.Primary,
-                                    modifier = Modifier.size(21.dp)
-                                )
-                            }
-                        }
-
-                        if (isScrolledPastHero) {
-                            HorizontalDivider(
-                                thickness = 0.6.dp,
-                                color = Color.White.copy(alpha = 0.12f)
-                            )
-                        }
-                    }
-                }
-
-                if (isScrolledPastHero) {
-                    GlassBackdropBox(
-                        glassState = homeGlassState,
-                        blurRadiusDp = blurRadiusDp,
-                        tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("home_glass_top_bar")
-                    ) {
-                        topBarInner()
-                    }
-                } else {
+                if (glassRevealAlpha < 0.98f) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .matchParentSize()
+                            .graphicsLayer { alpha = 1f - glassRevealAlpha }
                             .background(
                                 Brush.verticalGradient(
                                     listOf(AppColors.Background.copy(alpha = 0.78f), Color.Transparent)
                                 )
                             )
                             .testTag("home_hero_top_bar")
+                    )
+                }
+
+                GlassBackdropBox(
+                    glassState = homeGlassState,
+                    blurRadiusDp = blurRadiusDp,
+                    tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
+                    modifier = Modifier
+                        .matchParentSize()
+                        .graphicsLayer { alpha = glassRevealAlpha }
+                        .testTag("home_glass_top_bar")
+                ) {}
+
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        topBarInner()
+                        Row(
+                            modifier = Modifier
+                                .testTag("home_provider_picker_button")
+                                .clickable(
+                                    enabled = barsVisible,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null
+                                ) { showProviderPicker = true }
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = activeProvider?.shortDisplayName ?: "Select Provider",
+                                color = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 240.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = AppIcons.ChevronDown,
+                                contentDescription = "Switch provider",
+                                tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.TextSecondary else Color.White.copy(alpha = 0.85f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.weight(1f))
+
+                        IconButton(
+                            onClick = { if (barsVisible) activeProvider?.let { onSearchActiveProvider(it) } },
+                            enabled = barsVisible,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .testTag("home_search_provider_button")
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Search,
+                                contentDescription = "Search this provider",
+                                tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+
+                    if (isScrolledPastHero) {
+                        HorizontalDivider(
+                            thickness = 0.6.dp,
+                            color = AppColors.BorderSubtle
+                        )
                     }
                 }
             }

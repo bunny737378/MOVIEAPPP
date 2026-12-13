@@ -70,7 +70,7 @@ internal fun MetaSeasonsAndEpisodesHeader(
                                 border = if (selected) {
                                     BorderStroke(0.dp, Color.Transparent)
                                 } else {
-                                    BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f))
+                                    BorderStroke(0.8.dp, AppColors.Border)
                                 },
                                 shape = RoundedCornerShape(50)
                             )
@@ -157,7 +157,7 @@ private fun OutlineRangeButton(
             .clip(RoundedCornerShape(8.dp))
             .background(Color.Transparent)
             .border(
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f)),
+                border = BorderStroke(0.8.dp, AppColors.Border),
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable { onClick() }
