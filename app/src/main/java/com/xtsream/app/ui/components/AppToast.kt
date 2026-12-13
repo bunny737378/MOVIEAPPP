@@ -14,10 +14,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -107,9 +103,9 @@ fun AppToastHost(
         ) {
             val current = toast ?: return@AnimatedVisibility
             val icon = when (current.type) {
-                AppToastType.Success -> Icons.Filled.Check
-                AppToastType.Error -> Icons.Filled.Warning
-                AppToastType.Info -> Icons.Filled.Info
+                AppToastType.Success -> AppIcons.Check
+                AppToastType.Error -> AppIcons.Warning
+                AppToastType.Info -> AppIcons.Info
             }
             val iconTint = when (current.type) {
                 AppToastType.Success -> AppColors.Success

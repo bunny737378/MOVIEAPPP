@@ -14,10 +14,6 @@ import android.webkit.WebViewClient
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -100,7 +96,7 @@ fun StremioConfigureDialog(
                     val wv = webViewRef
                     if (wv != null && wv.canGoBack()) wv.goBack() else onDismiss()
                 }) {
-                    Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = AppColors.Primary)
+                    Icon(AppIcons.ChevronBack, "Back", tint = AppColors.Primary, modifier = Modifier.size(22.dp))
                 }
 
                 Column(modifier = Modifier.weight(1f).padding(horizontal = 4.dp)) {
@@ -144,10 +140,10 @@ fun StremioConfigureDialog(
                 }
 
                 IconButton(onClick = { webViewRef?.reload() }, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Refresh, "Reload", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                    Icon(AppIcons.Refresh, "Reload", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
                 }
                 IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Close, "Close", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
+                    Icon(AppIcons.Close, "Close", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
                 }
             }
 

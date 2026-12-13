@@ -1,7 +1,6 @@
 package com.xtsream.app.ui.screens
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,28 +9,17 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -41,7 +29,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
@@ -52,26 +39,19 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import coil3.request.ImageRequest
-import coil3.request.crossfade
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.StremioConfigureDialog
-import com.xtsream.app.ui.components.buildCoilRequest
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.ui.theme.LocalAppFontFamily
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.AddSourceOutcome
-import com.xtsream.provider.data.InstalledPluginInfo
-import com.xtsream.provider.data.ProviderInfo
 import com.xtsream.provider.data.RepoInfo
 import com.xtsream.provider.data.SitePluginInfo
 import com.xtsream.provider.data.StremioAddonCategoryInfo
 import com.xtsream.provider.data.StremioAddonInfo
 import kotlinx.coroutines.launch
-import java.io.File
 
 private enum class ProviderEngineMode(val label: String) {
     CloudStream("CloudStream"),
@@ -124,20 +104,32 @@ fun ProvidersScreen(
     var refreshingStremioUrl by remember { mutableStateOf<String?>(null) }
     var stremioToConfigure by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    // Automatically preload ALL repository extension lists whenever Providers screen opens
-    LaunchedEffect(repositories.size) {
-        if (repositories.isNotEmpty()) {
-            ProviderController.preloadAllRepositories(force = false)
+    // Cancel any active background repo preloading if user leaves Providers screen
+    DisposableEffect(Unit) {
+        onDispose {
+            ProviderController.cancelRepoPreload()
         }
     }
 
     LaunchedEffect(isUniversalSearchOpen) {
         if (isUniversalSearchOpen) {
             runCatching { searchFocusRequester.requestFocus() }
+        } else {
+            ProviderController.cancelRepoPreload()
         }
     }
 
-    // Universal CloudStream extension matches across ALL repositories (shows matching extensions directly!)
+    // Only index all repositories when user explicitly types a universal search query
+    LaunchedEffect(isUniversalSearchOpen, universalSearchQuery, engineMode) {
+        if (engineMode == ProviderEngineMode.CloudStream &&
+            isUniversalSearchOpen &&
+            universalSearchQuery.isNotBlank() &&
+            repositories.isNotEmpty()
+        ) {
+            ProviderController.preloadAllRepositories(force = false)
+        }
+    }
+
     val universalCsMatches = remember(universalSearchQuery, repositories, repoPlugins) {
         val q = universalSearchQuery.trim()
         if (q.isBlank()) return@remember emptyList<UniversalPluginMatch>()
@@ -161,7 +153,6 @@ fun ProvidersScreen(
         )
     }
 
-    // Filtered Stremio addons (respecting both category filter & optional universal search)
     val filteredStremioAddons = remember(stremioAddons, selectedStremioCategory, universalSearchQuery, isUniversalSearchOpen) {
         val q = if (isUniversalSearchOpen) universalSearchQuery.trim() else ""
         stremioAddons.filter { rec ->
@@ -226,7 +217,6 @@ fun ProvidersScreen(
         if (raw.isBlank() || isAddingStremio) return
         focusManager.clearFocus()
 
-        // If user pasted a /configure link directly, open the in-app Stremio configurator right away!
         val cleanPath = raw.substringBefore('?').trimEnd('/')
         if (cleanPath.endsWith("/configure", ignoreCase = true)) {
             val cfgUrl = ProviderController.configureStremioUrlFromRawInput(raw) ?: raw
@@ -260,7 +250,6 @@ fun ProvidersScreen(
             .background(AppColors.Background)
             .statusBarsPadding()
     ) {
-        // Title Bar with Animated Search Icon -> Inline Universal Search Bar
         AnimatedContent(
             targetState = isUniversalSearchOpen,
             transitionSpec = {
@@ -284,7 +273,7 @@ fun ProvidersScreen(
                 ) {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = AppColors.Primary)
+                            Icon(AppIcons.ChevronBack, "Back", tint = AppColors.Primary, modifier = Modifier.size(22.dp))
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
@@ -310,15 +299,14 @@ fun ProvidersScreen(
                         modifier = Modifier.testTag("providers_search_open_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Filled.Search,
+                            imageVector = AppIcons.Search,
                             contentDescription = "Search all extensions",
                             tint = AppColors.Primary,
-                            modifier = Modifier.size(23.dp)
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             } else {
-                // Animated Inline Universal Search Bar inside the Title Bar
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -330,8 +318,9 @@ fun ProvidersScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(AppColors.SurfaceCard)
+                            .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -346,7 +335,7 @@ fun ProvidersScreen(
                                 .testTag("providers_search_close_button")
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                imageVector = AppIcons.ChevronBack,
                                 contentDescription = "Close search",
                                 tint = AppColors.TextSecondary,
                                 modifier = Modifier.size(19.dp)
@@ -392,7 +381,7 @@ fun ProvidersScreen(
                                 modifier = Modifier.size(26.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Close,
+                                    imageVector = AppIcons.Close,
                                     contentDescription = "Clear",
                                     tint = AppColors.TextMuted,
                                     modifier = Modifier.size(16.dp)
@@ -409,9 +398,10 @@ fun ProvidersScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
-                .padding(bottom = 10.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .padding(bottom = 12.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.SurfaceCard)
+                .border(0.6.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -421,7 +411,7 @@ fun ProvidersScreen(
                     modifier = Modifier
                         .weight(1f)
                         .height(34.dp)
-                        .clip(RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(9.dp))
                         .background(if (selected) AppColors.Primary else Color.Transparent)
                         .clickable { engineMode = mode },
                     contentAlignment = Alignment.Center
@@ -436,7 +426,6 @@ fun ProvidersScreen(
             }
         }
 
-        // Universal CloudStream Search Results View (direct matching extensions across ALL repos!)
         if (engineMode == ProviderEngineMode.CloudStream && isUniversalSearchOpen && universalSearchQuery.isNotBlank()) {
             HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
 
@@ -451,7 +440,7 @@ fun ProvidersScreen(
                     M3InlineSpinner(size = 15.dp)
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "Loading repositories (${repoPlugins.size}/${repositories.size})...",
+                        text = "Indexing repositories (${repoPlugins.size}/${repositories.size})...",
                         color = AppColors.TextSecondary,
                         fontSize = 12.sp
                     )
@@ -466,7 +455,7 @@ fun ProvidersScreen(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Filled.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(40.dp))
+                        Icon(AppIcons.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(40.dp))
                         Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "No matching extensions for \"${universalSearchQuery.trim()}\"",
@@ -528,7 +517,6 @@ fun ProvidersScreen(
         }
 
         if (engineMode == ProviderEngineMode.CloudStream) {
-            // CloudStream Source Input Bar
             SourceAddInputBar(
                 value = csSourceInput,
                 onValueChange = { csSourceInput = it },
@@ -537,7 +525,6 @@ fun ProvidersScreen(
                 onSubmit = ::submitCsSource
             )
 
-            // Underline Tabs: Repositories | Installed
             Row(modifier = Modifier.fillMaxWidth()) {
                 ProviderUnderlineTab(
                     label = "Repositories (${repositories.size})",
@@ -588,7 +575,7 @@ fun ProvidersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 104.dp)
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
                     ) {
                         items(repositories, key = { it.url }) { repo ->
                             val isExpanded = expandedRepoUrl == repo.url
@@ -675,7 +662,7 @@ fun ProvidersScreen(
                 } else {
                     LazyColumn(
                         modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 104.dp)
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
                     ) {
                         itemsIndexed(installedPlugins, key = { idx, it -> "${idx}_${it.filePath}" }) { _, info ->
                             InstalledExtensionFlatRow(
@@ -706,7 +693,6 @@ fun ProvidersScreen(
                 }
             }
         } else {
-            // ======================== STREMIO ADDONS SECTION ========================
             SourceAddInputBar(
                 value = stremioInput,
                 onValueChange = { stremioInput = it },
@@ -715,7 +701,6 @@ fun ProvidersScreen(
                 onSubmit = ::submitStremioSource
             )
 
-            // Built-in Stremio Addon Type Filter Chips (All / Catalog / Meta / Stream / Subtitles)
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -730,10 +715,15 @@ fun ProvidersScreen(
                     val selected = selectedStremioCategory == category
                     Row(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
+                            .clip(RoundedCornerShape(50))
                             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
+                            .border(
+                                width = if (selected) 0.dp else 0.6.dp,
+                                color = if (selected) Color.Transparent else Color.White.copy(alpha = 0.08f),
+                                shape = RoundedCornerShape(50)
+                            )
                             .clickable { selectedStremioCategory = category }
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
@@ -790,7 +780,7 @@ fun ProvidersScreen(
             } else {
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(bottom = 104.dp)
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
                 ) {
                     itemsIndexed(filteredStremioAddons, key = { idx, it -> "${idx}_${it.manifestUrl}" }) { _, addon ->
                         val providerEntry = loadedProviders.firstOrNull {
@@ -912,759 +902,5 @@ fun ProvidersScreen(
             },
             onDismiss = { stremioToConfigure = null }
         )
-    }
-}
-
-@Composable
-private fun SourceAddInputBar(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    isAdding: Boolean,
-    onSubmit: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .padding(bottom = 12.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(46.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.SurfaceCard)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = AppIcons.Link,
-                    contentDescription = null,
-                    tint = AppColors.TextMuted,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(8.dp))
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    singleLine = true,
-                    enabled = !isAdding,
-                    textStyle = TextStyle(
-                        color = AppColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontFamily = LocalAppFontFamily.current
-                    ),
-                    cursorBrush = SolidColor(AppColors.Primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("providers_source_input"),
-                    decorationBox = { inner ->
-                        if (value.isEmpty()) {
-                            Text(
-                                text = placeholder,
-                                color = AppColors.TextMuted,
-                                fontSize = 13.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        inner()
-                    }
-                )
-                if (value.isNotEmpty() && !isAdding) {
-                    IconButton(
-                        onClick = { onValueChange("") },
-                        modifier = Modifier.size(24.dp)
-                    ) {
-                        Icon(Icons.Filled.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-
-            Button(
-                onClick = onSubmit,
-                enabled = value.isNotBlank() && !isAdding,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = AppColors.Primary,
-                    contentColor = Color.Black,
-                    disabledContainerColor = AppColors.SurfaceCard,
-                    disabledContentColor = AppColors.TextMuted
-                ),
-                shape = RoundedCornerShape(10.dp),
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                modifier = Modifier
-                    .height(46.dp)
-                    .testTag("providers_source_add_button")
-            ) {
-                if (isAdding) {
-                    M3InlineSpinner(size = 18.dp, color = AppColors.Primary)
-                } else {
-                    Icon(Icons.Filled.Add, null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Add", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProviderUnderlineTab(
-    label: String,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = modifier.clickable { onClick() },
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = label,
-            color = if (selected) AppColors.Primary else AppColors.TextMuted,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            modifier = Modifier.padding(vertical = 12.dp)
-        )
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(0.55f)
-                .height(2.dp)
-                .background(if (selected) AppColors.Primary else Color.Transparent)
-        )
-    }
-}
-
-@Composable
-private fun RepositoryFlatItem(
-    repo: RepoInfo,
-    isExpanded: Boolean,
-    isLoading: Boolean,
-    plugins: List<SitePluginInfo>,
-    filterQuery: String,
-    onFilterChange: (String) -> Unit,
-    installingKeys: Set<String>,
-    onToggleExpand: () -> Unit,
-    onRefresh: () -> Unit,
-    onDelete: () -> Unit,
-    onInstall: (SitePluginInfo) -> Unit,
-    onUninstall: (SitePluginInfo) -> Unit
-) {
-    val context = LocalContext.current
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onToggleExpand() }
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (!repo.iconUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = buildCoilRequest(context, repo.iconUrl),
-                    contentDescription = repo.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(AppColors.SurfaceCard)
-                )
-            } else {
-                Icon(
-                    imageVector = AppIcons.Extension,
-                    contentDescription = null,
-                    tint = AppColors.TextSecondary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-
-            Spacer(modifier = Modifier.width(14.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = repo.name.ifBlank { "Repository" },
-                    color = AppColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = repo.description?.takeIf { it.isNotBlank() } ?: repo.url,
-                    color = AppColors.TextMuted,
-                    fontSize = 12.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            if (isExpanded) {
-                IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Refresh, "Refresh", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
-                }
-            }
-            IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                Icon(Icons.Filled.Delete, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
-            }
-            Icon(
-                imageVector = if (isExpanded) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown,
-                contentDescription = null,
-                tint = AppColors.TextSecondary,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-
-        AnimatedVisibility(visible = isExpanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(AppColors.Surface)
-            ) {
-                if (isLoading && plugins.isEmpty()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(22.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        M3InlineSpinner(size = 20.dp)
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Text("Loading extensions...", color = AppColors.TextSecondary, fontSize = 13.sp)
-                    }
-                } else if (plugins.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text("No extensions found in this repository.", color = AppColors.TextMuted, fontSize = 13.sp)
-                    }
-                } else {
-                    if (plugins.size > 5) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 10.dp)
-                                .height(38.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(AppColors.SurfaceCard)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            BasicTextField(
-                                value = filterQuery,
-                                onValueChange = onFilterChange,
-                                singleLine = true,
-                                textStyle = TextStyle(
-                                    color = AppColors.TextPrimary,
-                                    fontSize = 13.sp,
-                                    fontFamily = LocalAppFontFamily.current
-                                ),
-                                cursorBrush = SolidColor(AppColors.Primary),
-                                modifier = Modifier.weight(1f),
-                                decorationBox = { inner ->
-                                    if (filterQuery.isEmpty()) {
-                                        Text("Filter ${plugins.size} extensions...", color = AppColors.TextMuted, fontSize = 13.sp)
-                                    }
-                                    inner()
-                                }
-                            )
-                            if (filterQuery.isNotEmpty()) {
-                                IconButton(onClick = { onFilterChange("") }, modifier = Modifier.size(22.dp)) {
-                                    Icon(Icons.Filled.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(14.dp))
-                                }
-                            }
-                        }
-                    }
-
-                    val filtered = remember(plugins, filterQuery) {
-                        if (filterQuery.isBlank()) plugins
-                        else plugins.filter { p ->
-                            p.name.contains(filterQuery, ignoreCase = true) ||
-                                p.internalName.contains(filterQuery, ignoreCase = true) ||
-                                (p.language?.contains(filterQuery, ignoreCase = true) == true) ||
-                                (p.description?.contains(filterQuery, ignoreCase = true) == true)
-                        }
-                    }
-
-                    filtered.forEach { plugin ->
-                        val installKey = "${repo.url}::${plugin.internalName}"
-                        val isInstalling = installKey in installingKeys
-                        val installedVer = ProviderController.installedVersion(repo.url, plugin.internalName, plugin.url)
-                        val isInstalled = ProviderController.isPluginInstalled(repo.url, plugin.internalName, plugin.url)
-                        val hasUpdate = isInstalled && installedVer != null && plugin.version > installedVer
-
-                        SitePluginFlatRow(
-                            plugin = plugin,
-                            repoNameBadge = null,
-                            isInstalled = isInstalled,
-                            hasUpdate = hasUpdate,
-                            isInstalling = isInstalling,
-                            onInstall = { onInstall(plugin) },
-                            onUninstall = { onUninstall(plugin) }
-                        )
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
-    }
-}
-
-@Composable
-private fun SitePluginFlatRow(
-    plugin: SitePluginInfo,
-    repoNameBadge: String?,
-    isInstalled: Boolean,
-    hasUpdate: Boolean,
-    isInstalling: Boolean,
-    onInstall: () -> Unit,
-    onUninstall: () -> Unit
-) {
-    val context = LocalContext.current
-    val statusColor = when (plugin.status) {
-        1 -> AppColors.Success
-        2 -> AppColors.Warning
-        3 -> AppColors.DubBlue
-        else -> AppColors.Danger
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            CachedIconTile(
-                cachedPath = null,
-                remoteUrl = plugin.iconUrl,
-                contentDescription = plugin.name,
-                size = 36
-            )
-
-            Spacer(modifier = Modifier.width(12.dp))
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(statusColor)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = plugin.name,
-                        color = AppColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    val langText = plugin.language?.takeIf { it.isNotBlank() }
-                    if (langText != null) {
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = langText.uppercase(),
-                            color = AppColors.TextMuted,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-                val metaParts = buildList {
-                    if (!repoNameBadge.isNullOrBlank()) add(repoNameBadge)
-                    if (plugin.version > 0) add("v${plugin.version}")
-                    val types = plugin.tvTypes.orEmpty().take(3)
-                    if (types.isNotEmpty()) add(types.joinToString(", "))
-                }
-                if (metaParts.isNotEmpty()) {
-                    Text(
-                        text = metaParts.joinToString(" • "),
-                        color = AppColors.TextMuted,
-                        fontSize = 11.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            if (isInstalling) {
-                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                    M3InlineSpinner(size = 18.dp)
-                }
-            } else if (hasUpdate) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onInstall) {
-                        Text("Update", color = AppColors.Warning, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                    IconButton(onClick = onUninstall, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Delete, "Uninstall", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else if (isInstalled) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.Check, "Installed", tint = AppColors.Success, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    IconButton(onClick = onUninstall, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Filled.Delete, "Uninstall", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
-                    }
-                }
-            } else {
-                Button(
-                    onClick = onInstall,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = AppColors.SurfaceElevated,
-                        contentColor = AppColors.Primary
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(32.dp)
-                ) {
-                    Icon(AppIcons.Download, null, modifier = Modifier.size(14.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Install", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 64.dp, end = 16.dp),
-            thickness = 0.5.dp,
-            color = AppColors.Divider
-        )
-    }
-}
-
-@Composable
-private fun InstalledExtensionFlatRow(
-    info: InstalledPluginInfo,
-    activeProviderKey: String?,
-    onSelectEntry: (ProviderInfo) -> Unit,
-    onOpenSettings: (() -> Unit)?,
-    onUninstall: () -> Unit
-) {
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CachedIconTile(
-                    cachedPath = info.cachedIconPath,
-                    remoteUrl = info.iconUrl,
-                    contentDescription = info.internalName,
-                    size = 38
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = info.internalName,
-                        color = AppColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = buildString {
-                            if (info.version > 0) append("v${info.version} • ")
-                            append(info.sourceLabel.ifBlank { if (info.isOnline) "Installed .cs3" else "Local .cs3" })
-                        },
-                        color = AppColors.TextMuted,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (onOpenSettings != null) {
-                    IconButton(onClick = onOpenSettings, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Settings, "Extension settings", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
-                    }
-                }
-                IconButton(onClick = onUninstall, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Delete, "Remove", tint = AppColors.Danger, modifier = Modifier.size(19.dp))
-                }
-            }
-
-            if (info.providedEntries.isNotEmpty()) {
-                Spacer(modifier = Modifier.height(10.dp))
-                Row(
-                    modifier = Modifier.padding(start = 50.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    info.providedEntries.take(4).forEach { entry ->
-                        val isActive = entry.key == activeProviderKey
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(if (isActive) AppColors.Primary else AppColors.SurfaceCard)
-                                .clickable { onSelectEntry(entry) }
-                                .padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isActive) {
-                                Icon(Icons.Filled.Check, null, tint = Color.Black, modifier = Modifier.size(13.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                            }
-                            Text(
-                                text = entry.displayName,
-                                color = if (isActive) Color.Black else AppColors.TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                }
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
-    }
-}
-
-@Composable
-private fun StremioAddonFlatRow(
-    addon: StremioAddonInfo,
-    providerEntry: ProviderInfo?,
-    isActiveProvider: Boolean,
-    isRefreshing: Boolean,
-    onSelectAsActive: (ProviderInfo) -> Unit,
-    onConfigure: (() -> Unit)?,
-    onToggleEnabled: () -> Unit,
-    onRefresh: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val context = LocalContext.current
-    val cachedIcon = remember(addon.logo) {
-        ProviderController.getCachedIconPath(context, addon.logo)
-    }
-    val resources = remember(addon.resourceNames) {
-        addon.resourceNames.map { r ->
-            when (r.lowercase()) {
-                "catalog" -> "Catalog"
-                "meta" -> "Meta"
-                "stream" -> "Stream"
-                "subtitles" -> "Subtitles"
-                "addon_catalog" -> "Addon Catalog"
-                else -> r.replaceFirstChar { it.uppercase() }
-            }
-        }
-    }
-
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                CachedIconTile(
-                    cachedPath = cachedIcon,
-                    remoteUrl = addon.logo,
-                    contentDescription = addon.name,
-                    size = 40
-                )
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = addon.name,
-                            color = if (addon.enabled) AppColors.TextPrimary else AppColors.TextMuted,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "v${addon.version}",
-                            color = AppColors.TextMuted,
-                            fontSize = 11.sp
-                        )
-                    }
-                    if (addon.configurationRequired) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = "Configuration required — tap gear icon to configure",
-                            color = AppColors.Warning,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else if (addon.description.isNotBlank()) {
-                        Spacer(modifier = Modifier.height(2.dp))
-                        Text(
-                            text = addon.description,
-                            color = AppColors.TextSecondary,
-                            fontSize = 12.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (onConfigure != null) {
-                    IconButton(onClick = onConfigure, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            imageVector = Icons.Filled.Settings,
-                            contentDescription = "Configure addon",
-                            tint = if (addon.configurationRequired) AppColors.Warning else AppColors.Primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                if (isRefreshing) {
-                    Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
-                        M3InlineSpinner(size = 18.dp)
-                    }
-                } else {
-                    IconButton(onClick = onRefresh, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Filled.Refresh, "Refresh", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-                IconButton(onClick = onDelete, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Filled.Delete, "Remove", tint = AppColors.Danger, modifier = Modifier.size(18.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 52.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                resources.take(4).forEach { badge ->
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .background(AppColors.SurfaceCard)
-                            .padding(horizontal = 7.dp, vertical = 3.dp)
-                    ) {
-                        Text(
-                            text = badge,
-                            color = AppColors.TextSecondary,
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                }
-                if (addon.catalogCount > 0) {
-                    Text(
-                        text = "${addon.catalogCount} cat.",
-                        color = AppColors.TextMuted,
-                        fontSize = 10.sp
-                    )
-                }
-
-                Spacer(modifier = Modifier.weight(1f))
-
-                if (providerEntry != null && addon.enabled) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(if (isActiveProvider) AppColors.Primary else AppColors.SurfaceElevated)
-                            .clickable { onSelectAsActive(providerEntry) }
-                            .padding(horizontal = 9.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isActiveProvider) {
-                            Icon(Icons.Filled.Check, null, tint = Color.Black, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(3.dp))
-                        }
-                        Text(
-                            text = if (isActiveProvider) "Active" else "Use",
-                            color = if (isActiveProvider) Color.Black else AppColors.TextPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Text(
-                    text = if (addon.enabled) "On" else "Off",
-                    color = if (addon.enabled) AppColors.Success else AppColors.TextMuted,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(AppColors.SurfaceCard)
-                        .clickable { onToggleEnabled() }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                )
-            }
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
-    }
-}
-
-@Composable
-private fun CachedIconTile(
-    cachedPath: String?,
-    remoteUrl: String?,
-    contentDescription: String,
-    size: Int
-) {
-    val context = LocalContext.current
-    val cachedFile = remember(cachedPath) {
-        cachedPath?.let { File(it) }?.takeIf { it.isFile && it.length() > 32L }
-    }
-    var loadFailed by remember(cachedPath, remoteUrl) { mutableStateOf(false) }
-
-    Box(
-        modifier = Modifier
-            .size(size.dp)
-            .clip(RoundedCornerShape(8.dp))
-            .background(AppColors.SurfaceCard),
-        contentAlignment = Alignment.Center
-    ) {
-        val dataModel: Any? = when {
-            cachedFile != null -> ImageRequest.Builder(context).data(cachedFile).crossfade(180).build()
-            !remoteUrl.isNullOrBlank() -> buildCoilRequest(context, remoteUrl)
-            else -> null
-        }
-
-        if (dataModel != null && !loadFailed) {
-            AsyncImage(
-                model = dataModel,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                onError = { loadFailed = true },
-                modifier = Modifier.fillMaxSize()
-            )
-        } else {
-            Icon(
-                imageVector = AppIcons.Extension,
-                contentDescription = null,
-                tint = AppColors.TextMuted,
-                modifier = Modifier.size((size * 0.55f).dp)
-            )
-        }
     }
 }

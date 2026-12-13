@@ -20,11 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -138,7 +133,7 @@ fun SearchScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Search,
+                    imageVector = AppIcons.Search,
                     contentDescription = null,
                     tint = AppColors.TextMuted,
                     modifier = Modifier.size(20.dp)
@@ -188,7 +183,7 @@ fun SearchScreen(
                             .size(28.dp)
                             .testTag("search_clear_query_button")
                     ) {
-                        Icon(Icons.Filled.Close, "Clear", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
+                        Icon(AppIcons.Close, "Clear", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
                     }
                 }
             }
@@ -293,7 +288,7 @@ fun SearchScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Search,
+                                    imageVector = AppIcons.Search,
                                     contentDescription = null,
                                     tint = AppColors.TextMuted,
                                     modifier = Modifier.size(18.dp)
@@ -385,7 +380,7 @@ fun SearchScreen(
                                     onClick = { WatchlistStore.removeRecentSearch(recent) },
                                     modifier = Modifier.size(28.dp)
                                 ) {
-                                    Icon(Icons.Filled.Close, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                                    Icon(AppIcons.Close, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
                                 }
                             }
                         }
@@ -393,7 +388,7 @@ fun SearchScreen(
                 } else {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Filled.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(42.dp))
+                            Icon(AppIcons.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(42.dp))
                             Spacer(modifier = Modifier.height(10.dp))
                             Text(
                                 text = if (selectedProviderDisplayName != null) {
@@ -459,7 +454,7 @@ fun SearchScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Icon(
-                                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        AppIcons.ChevronRight,
                                         null,
                                         tint = AppColors.TextSecondary,
                                         modifier = Modifier.size(19.dp)
@@ -682,7 +677,7 @@ private fun ActiveFilterTag(
             fontWeight = FontWeight.Medium
         )
         Spacer(modifier = Modifier.width(5.dp))
-        Icon(Icons.Filled.Close, "Remove filter", tint = AppColors.TextSecondary, modifier = Modifier.size(13.dp))
+        Icon(AppIcons.Close, "Remove filter", tint = AppColors.TextSecondary, modifier = Modifier.size(13.dp))
     }
 }
 
@@ -777,7 +772,7 @@ fun SearchFilterBottomSheet(
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Filled.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
+                    Icon(AppIcons.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     BasicTextField(
                         value = filters.titleContains,
@@ -801,7 +796,7 @@ fun SearchFilterBottomSheet(
                     )
                     if (filters.titleContains.isNotEmpty()) {
                         IconButton(onClick = { onTitleFilterChange("") }, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Filled.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(15.dp))
+                            Icon(AppIcons.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(15.dp))
                         }
                     }
                 }
@@ -863,7 +858,7 @@ fun SearchFilterBottomSheet(
                             ) {
                                 if (min != null) {
                                     Icon(
-                                        imageVector = Icons.Filled.Star,
+                                        imageVector = AppIcons.Star,
                                         contentDescription = null,
                                         tint = if (selected) AppColors.OnPrimary else AppColors.Gold,
                                         modifier = Modifier.size(12.dp)

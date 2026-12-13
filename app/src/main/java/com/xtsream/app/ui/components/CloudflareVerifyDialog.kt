@@ -13,10 +13,6 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -222,7 +218,7 @@ fun CloudflareVerifyDialog() {
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        imageVector = if (isMinimized) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp,
+                        imageVector = if (isMinimized) AppIcons.ChevronDown else AppIcons.ChevronUp,
                         contentDescription = if (isMinimized) "Restore" else "Collapse",
                         tint = AppColors.TextSecondary,
                         modifier = Modifier.size(18.dp)
@@ -261,7 +257,7 @@ fun CloudflareVerifyDialog() {
                     modifier = Modifier.size(30.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.Close,
+                        imageVector = AppIcons.Close,
                         contentDescription = "Close",
                         tint = AppColors.TextPrimary,
                         modifier = Modifier.size(16.dp)

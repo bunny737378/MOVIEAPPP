@@ -11,9 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -83,9 +80,10 @@ fun BlurSettingsScreen(
                 modifier = Modifier.testTag("blur_settings_back_button")
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = AppIcons.ChevronBack,
                     contentDescription = "Back",
-                    tint = AppColors.Primary
+                    tint = AppColors.Primary,
+                    modifier = Modifier.size(22.dp)
                 )
             }
             Spacer(modifier = Modifier.width(4.dp))
@@ -101,7 +99,7 @@ fun BlurSettingsScreen(
                 modifier = Modifier.testTag("blur_settings_reset_button")
             ) {
                 Icon(
-                    imageVector = Icons.Filled.Refresh,
+                    imageVector = AppIcons.Refresh,
                     contentDescription = "Reset blur intensity",
                     tint = AppColors.TextSecondary,
                     modifier = Modifier.size(20.dp)

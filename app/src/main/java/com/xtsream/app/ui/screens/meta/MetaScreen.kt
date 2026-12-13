@@ -1,5 +1,7 @@
 package com.xtsream.app.ui.screens.meta
 
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -15,15 +17,17 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -32,23 +36,28 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.xtsream.app.data.BlurSettingsStore
+import androidx.palette.graphics.Palette
+import coil3.SingletonImageLoader
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import coil3.request.allowHardware
+import coil3.toBitmap
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.ErrorStateView
-import com.xtsream.app.ui.components.GlassBackdropBox
-import com.xtsream.app.ui.components.GlassBlurState
+import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.PosterCard
-import com.xtsream.app.ui.components.glassBlurSource
-import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.MetaViewModel
 import com.xtsream.app.viewmodel.StreamSheetState
 import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.MetaEpisodeItem
 import com.xtsream.provider.data.MetaUiData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 internal enum class EpisodeLayoutMode { Detailed, Grid }
 
@@ -92,7 +101,7 @@ fun MetaScreen(
                             .padding(8.dp)
                             .testTag("meta_loading_back_button")
                     ) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = AppColors.Primary)
+                        Icon(AppIcons.ChevronBack, "Back", tint = AppColors.Primary, modifier = Modifier.size(22.dp))
                     }
                 }
             }
@@ -113,7 +122,7 @@ fun MetaScreen(
                             onClick = onBack,
                             modifier = Modifier.testTag("meta_error_back_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = AppColors.Primary)
+                            Icon(AppIcons.ChevronBack, "Back", tint = AppColors.Primary, modifier = Modifier.size(22.dp))
                         }
                         Text(
                             text = item.title,
@@ -185,15 +194,59 @@ private fun MetaLoadedContent(
     onRetryStreams: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
-    val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
-    val metaGlassState = rememberGlassBlurState()
     val listState = rememberLazyListState()
 
     var activePanel by remember(meta.url) { mutableStateOf(ActiveMetaPanel.None) }
     var selectedSeasonIndex by remember(meta.url) { mutableIntStateOf(0) }
     var selectedRangeIndex by remember(meta.url, selectedSeasonIndex) { mutableIntStateOf(0) }
     var episodeLayout by remember { mutableStateOf(EpisodeLayoutMode.Detailed) }
+
+    val heroImg = meta.backgroundUrl ?: meta.posterUrl ?: fallbackItem.posterUrl
+    var paletteBgColor by remember(meta.url) { mutableStateOf(AppColors.Surface) }
+    var paletteAccentColor by remember(meta.url) { mutableStateOf(AppColors.Primary) }
+
+    LaunchedEffect(heroImg) {
+        if (heroImg.isNullOrBlank()) return@LaunchedEffect
+        val extracted = withContext(Dispatchers.IO) {
+            runCatching {
+                val reqBuilder = ImageRequest.Builder(context)
+                    .data(heroImg)
+                    .size(192, 108)
+                    .allowHardware(false)
+                if (meta.posterHeaders.isNotEmpty()) {
+                    val nh = NetworkHeaders.Builder().apply {
+                        meta.posterHeaders.forEach { (k, v) ->
+                            if (k.isNotBlank() && v.isNotBlank()) set(k, v)
+                        }
+                    }.build()
+                    reqBuilder.httpHeaders(nh)
+                }
+                val res = SingletonImageLoader.get(context).execute(reqBuilder.build())
+                val rawBmp = res.image?.toBitmap() ?: return@runCatching null
+                val softBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawBmp.config == Bitmap.Config.HARDWARE) {
+                    rawBmp.copy(Bitmap.Config.ARGB_8888, false) ?: rawBmp
+                } else rawBmp
+                withContext(Dispatchers.Default) {
+                    val palette = Palette.from(softBmp).maximumColorCount(12).generate()
+                    val picked = palette.darkVibrantSwatch
+                        ?: palette.darkMutedSwatch
+                        ?: palette.dominantSwatch
+                        ?: palette.mutedSwatch
+                    val base = picked?.let { Color(it.rgb) } ?: AppColors.Surface
+                    val darkBg = lerp(AppColors.Background, base, 0.56f)
+                    val accent = (palette.vibrantSwatch ?: palette.lightVibrantSwatch)?.let { Color(it.rgb) }
+                        ?: AppColors.Primary
+                    darkBg to accent
+                }
+            }.getOrNull()
+        }
+        if (extracted != null) {
+            paletteBgColor = extracted.first
+            paletteAccentColor = extracted.second
+        }
+    }
 
     val seasons = remember(meta.seasons) { meta.seasons }
     val safeSeasonIndex = selectedSeasonIndex.coerceIn(0, (seasons.size - 1).coerceAtLeast(0))
@@ -233,36 +286,32 @@ private fun MetaLoadedContent(
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val bannerHeight: Dp = statusBarTop + (maxWidth * 9f / 16f)
         val panelHeight: Dp = (maxHeight - bannerHeight).coerceAtLeast(240.dp)
-        val stickyThresholdPx = with(density) { (bannerHeight - statusBarTop - 48.dp).coerceAtLeast(24.dp).toPx() }
+        val stickyFadeSpanPx = with(density) { (bannerHeight - statusBarTop - 52.dp).coerceAtLeast(56.dp).toPx() }
 
-        val showStickyHeader by remember(stickyThresholdPx) {
+        val stickyRevealProgress by remember(stickyFadeSpanPx) {
             derivedStateOf {
-                listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > stickyThresholdPx
+                if (listState.firstVisibleItemIndex > 0) 1f
+                else (listState.firstVisibleItemScrollOffset / stickyFadeSpanPx).coerceIn(0f, 1f)
             }
         }
 
-        // Main scrollable Meta feed wrapped in glassBlurSource so MetaStickyTopBar blurs behind it
+        // Scrollable Meta feed (NO glassBlurSource in Meta)
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .glassBlurSource(metaGlassState)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = if (showMinimizedBox) 96.dp else 36.dp)
         ) {
-            // 1. Top Backdrop Banner (status bar + 16:9 YouTube-sized ratio, NO overlaid title)
             item(key = "hero_backdrop") {
                 MetaTopBanner(
                     meta = meta,
                     fallbackPoster = fallbackItem.posterUrl,
                     bannerHeight = bannerHeight,
-                    isSaved = isSaved,
-                    onBack = onBack,
-                    onToggleWatchlist = onToggleWatchlist
+                    onBack = onBack
                 )
             }
 
-            // 2. Title + Provider Pill + Normal Meta Info + Half-Circle Action Buttons
             item(key = "title_and_actions") {
                 MetaTitleAndActions(
                     meta = meta,
@@ -281,7 +330,6 @@ private fun MetaLoadedContent(
                 )
             }
 
-            // 3. Seasons Pill Row + Episodes Header + Episodes List/Grid
             if (hasEpisodes) {
                 item(key = "seasons_and_episodes_header") {
                     MetaSeasonsAndEpisodesHeader(
@@ -343,7 +391,6 @@ private fun MetaLoadedContent(
                 }
             }
 
-            // 4. Recommendations ("More Like This")
             if (meta.recommendations.isNotEmpty()) {
                 item(key = "recommendations_carousel") {
                     Column(
@@ -376,24 +423,20 @@ private fun MetaLoadedContent(
             }
         }
 
-        // Sticky Frosted-Glass Top Bar when banner scrolls past top (| Title + Back & Bookmark)
-        AnimatedVisibility(
-            visible = showStickyHeader && activePanel == ActiveMetaPanel.None && !streamState.isExpanded,
-            enter = slideInVertically(initialOffsetY = { -it }, animationSpec = tween(190)) + fadeIn(tween(160)),
-            exit = slideOutVertically(targetOffsetY = { -it }, animationSpec = tween(160)) + fadeOut(tween(140)),
-            modifier = Modifier.align(Alignment.TopCenter)
-        ) {
+        // Dynamic Palette Sticky Top Bar: fades in immediately as user starts scrolling down the banner
+        if (stickyRevealProgress > 0.04f && activePanel == ActiveMetaPanel.None && !streamState.isExpanded) {
             MetaStickyTopBar(
                 title = meta.title,
                 isSaved = isSaved,
-                glassState = metaGlassState,
-                blurRadiusDp = blurRadius,
+                revealProgress = stickyRevealProgress,
+                barBgColor = paletteBgColor,
+                accentColor = paletteAccentColor,
                 onBack = onBack,
-                onToggleWatchlist = onToggleWatchlist
+                onToggleWatchlist = onToggleWatchlist,
+                modifier = Modifier.align(Alignment.TopCenter)
             )
         }
 
-        // Compact Minimized Floating Server Box at Bottom-Right matching episode thumbnail width
         AnimatedVisibility(
             visible = showMinimizedBox,
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(200)) + fadeIn(tween(160)),
@@ -412,7 +455,6 @@ private fun MetaLoadedContent(
             )
         }
 
-        // Docked Panels sized to rise cleanly up to bottom of the status bar + 16:9 banner
         HardDockedPanel(
             visible = activePanel == ActiveMetaPanel.Description,
             title = "Description",
@@ -450,7 +492,30 @@ private fun MetaLoadedContent(
             title = streamState.barLabel.ifBlank { "Servers" },
             panelHeight = panelHeight,
             showScrim = false,
-            onDismiss = onMinimizeStreams
+            onDismiss = onMinimizeStreams,
+            headerTrailing = {
+                if (streamState.isLoading || streamState.servers.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        if (streamState.isLoading) {
+                            M3InlineSpinner(size = 14.dp, color = AppColors.Primary)
+                        }
+                        Text(
+                            text = if (streamState.isLoading && streamState.servers.isEmpty()) {
+                                "Loading..."
+                            } else {
+                                "${streamState.servers.size} ${if (streamState.servers.size == 1) "server" else "servers"}"
+                            },
+                            color = AppColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
         ) {
             StreamServersPanelBody(
                 streamState = streamState,
@@ -464,78 +529,87 @@ private fun MetaLoadedContent(
 private fun MetaStickyTopBar(
     title: String,
     isSaved: Boolean,
-    glassState: GlassBlurState,
-    blurRadiusDp: Float,
+    revealProgress: Float,
+    barBgColor: Color,
+    accentColor: Color,
     onBack: () -> Unit,
-    onToggleWatchlist: () -> Unit
+    onToggleWatchlist: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    GlassBackdropBox(
-        glassState = glassState,
-        blurRadiusDp = blurRadiusDp,
-        tintColor = AppColors.NavBarBg.copy(alpha = 0.62f),
-        topSpecularColor = Color.White.copy(alpha = 0.14f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag("meta_sticky_glass_top_bar")
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .statusBarsPadding()
-                    .height(52.dp)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier.testTag("meta_sticky_back_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                // Netflix-style vertical accent bar beside title
-                Box(
-                    modifier = Modifier
-                        .width(3.dp)
-                        .height(18.dp)
-                        .clip(RoundedCornerShape(50))
-                        .background(AppColors.Primary)
-                )
-
-                Spacer(modifier = Modifier.width(8.dp))
-
-                Text(
-                    text = title,
-                    color = AppColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-
-                IconButton(
-                    onClick = onToggleWatchlist,
-                    modifier = Modifier.testTag("meta_sticky_save_button")
-                ) {
-                    Icon(
-                        imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                        contentDescription = "Save to Library",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
-            HorizontalDivider(
-                thickness = 0.6.dp,
-                color = Color.White.copy(alpha = 0.14f)
+    val barBrush = remember(barBgColor) {
+        Brush.verticalGradient(
+            colors = listOf(
+                barBgColor.copy(alpha = 0.98f),
+                lerp(barBgColor, AppColors.Background, 0.35f).copy(alpha = 0.96f)
             )
+        )
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .graphicsLayer {
+                alpha = ((revealProgress - 0.04f) / 0.60f).coerceIn(0f, 1f)
+            }
+            .background(barBrush)
+            .testTag("meta_sticky_palette_top_bar")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .height(52.dp)
+                .padding(horizontal = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.testTag("meta_sticky_back_button")
+            ) {
+                Icon(
+                    imageVector = AppIcons.ChevronBack,
+                    contentDescription = "Back",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+
+            // Netflix-style vertical accent bar beside title
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(accentColor)
+            )
+
+            Spacer(modifier = Modifier.width(8.dp))
+
+            Text(
+                text = title,
+                color = Color.White,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+
+            IconButton(
+                onClick = onToggleWatchlist,
+                modifier = Modifier.testTag("meta_sticky_save_button")
+            ) {
+                Icon(
+                    imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                    contentDescription = "Save to Library",
+                    tint = Color.White,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
         }
+        HorizontalDivider(
+            thickness = 0.6.dp,
+            color = Color.White.copy(alpha = 0.14f)
+        )
     }
 }

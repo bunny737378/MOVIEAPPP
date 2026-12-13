@@ -7,12 +7,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -40,9 +37,7 @@ internal fun MetaTopBanner(
     meta: MetaUiData,
     fallbackPoster: String?,
     bannerHeight: Dp,
-    isSaved: Boolean,
-    onBack: () -> Unit,
-    onToggleWatchlist: () -> Unit
+    onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val heroImg = meta.backgroundUrl ?: meta.posterUrl ?: fallbackPoster
@@ -63,15 +58,15 @@ internal fun MetaTopBanner(
             )
         }
 
-        // Top & subtle bottom scrims so status/back/bookmark icons read clearly and edge blends into background
+        // Top & bottom scrims so status bar / back icon stay legible over bright posters and blend smoothly into background
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
                         colorStops = arrayOf(
-                            0.0f to AppColors.Background.copy(alpha = 0.62f),
-                            0.32f to Color.Transparent,
+                            0.0f to AppColors.Background.copy(alpha = 0.68f),
+                            0.36f to Color.Transparent,
                             0.74f to AppColors.Background.copy(alpha = 0.30f),
                             1.0f to AppColors.Background
                         )
@@ -79,34 +74,29 @@ internal fun MetaTopBanner(
                 )
         )
 
-        Row(
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .size(48.dp)
+                .clip(CircleShape)
+                .clickable { onBack() }
+                .testTag("meta_banner_back_button"),
+            contentAlignment = Alignment.Center
         ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("meta_banner_back_button")
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(CircleShape)
+                    .background(Color.Black.copy(alpha = 0.44f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape),
+                contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    imageVector = AppIcons.ChevronBack,
                     contentDescription = "Back",
-                    tint = AppColors.Primary,
-                    modifier = Modifier.size(24.dp)
-                )
-            }
-            IconButton(
-                onClick = onToggleWatchlist,
-                modifier = Modifier.testTag("meta_banner_save_button")
-            ) {
-                Icon(
-                    imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                    contentDescription = "Save to Library",
-                    tint = AppColors.Primary,
-                    modifier = Modifier.size(23.dp)
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -157,7 +147,7 @@ internal fun MetaTitleAndActions(
                             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.20f)),
                             shape = RoundedCornerShape(50)
                         )
-                        .padding(horizontal = 11.dp, vertical = 4.dp)
+                        .padding(horizontal = 10.dp, vertical = 3.dp)
                         .testTag("meta_provider_pill")
                 ) {
                     Text(
@@ -202,7 +192,7 @@ internal fun MetaTitleAndActions(
         ) {
             if (!hasEpisodes && (meta.isMovieLike || !meta.movieDataUrl.isNullOrBlank())) {
                 MetaCurvedActionButton(
-                    icon = Icons.Filled.PlayArrow,
+                    icon = AppIcons.Play,
                     label = "Servers",
                     filled = true,
                     tag = "meta_action_servers_button",
@@ -255,21 +245,21 @@ private fun MetaCurvedActionButton(
 
     Row(
         modifier = Modifier
-            .heightIn(min = 38.dp)
+            .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(50))
             .background(bgColor)
             .border(border = borderStroke, shape = RoundedCornerShape(50))
             .clickable { onClick() }
-            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag(tag),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp)
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         Icon(
             imageVector = icon,
             contentDescription = null,
             tint = contentColor,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
         Text(
             text = label,

@@ -19,12 +19,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -55,13 +49,12 @@ import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.EmptyNoProvidersView
 import com.xtsream.app.ui.components.ErrorStateView
 import com.xtsream.app.ui.components.GlassBackdropBox
+import com.xtsream.app.ui.components.GlassBlurState
 import com.xtsream.app.ui.components.M3ContainedLoadingIndicator
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.components.ProviderPickerSheet
 import com.xtsream.app.ui.components.buildCoilRequest
-import com.xtsream.app.ui.components.glassBlurSource
-import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.HomeViewModel
 import com.xtsream.provider.controller.ProviderController
@@ -74,6 +67,7 @@ import kotlinx.coroutines.delay
 @Composable
 fun HomeScreen(
     homeViewModel: HomeViewModel,
+    glassState: GlassBlurState,
     blurRadiusDp: Float = 18f,
     barsVisible: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit = {},
@@ -87,7 +81,6 @@ fun HomeScreen(
     val activeProvider by ProviderController.activeProvider.collectAsState()
     val isBooting by ProviderController.isBooting.collectAsState()
     val watchlist by WatchlistStore.watchlist.collectAsState()
-    val topBarGlassState = rememberGlassBlurState()
 
     var showProviderPicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
@@ -161,11 +154,7 @@ fun HomeScreen(
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .glassBlurSource(topBarGlassState)
-        ) {
+        Box(modifier = Modifier.fillMaxSize()) {
             when {
                 isBooting -> {
                     M3LoadingView()
@@ -295,10 +284,10 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Icon(
-                                    imageVector = Icons.Filled.KeyboardArrowDown,
+                                    imageVector = AppIcons.ChevronDown,
                                     contentDescription = "Switch provider",
                                     tint = AppColors.TextSecondary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
 
@@ -311,10 +300,10 @@ fun HomeScreen(
                                     .testTag("home_search_provider_button")
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Search,
+                                    imageVector = AppIcons.Search,
                                     contentDescription = "Search this provider",
                                     tint = AppColors.Primary,
-                                    modifier = Modifier.size(22.dp)
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
                         }
@@ -330,7 +319,7 @@ fun HomeScreen(
 
                 if (isScrolledPastHero) {
                     GlassBackdropBox(
-                        glassState = topBarGlassState,
+                        glassState = glassState,
                         blurRadiusDp = blurRadiusDp,
                         tintColor = AppColors.NavBarBg.copy(alpha = 0.56f),
                         topSpecularColor = Color.White.copy(alpha = 0.14f),
@@ -466,7 +455,7 @@ private fun FullBleedHeroSlider(
                             val scoreText = item.score?.takeIf { it.isNotBlank() }
                             if (scoreText != null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Filled.Star, null, tint = AppColors.Gold, modifier = Modifier.size(13.dp))
+                                    Icon(AppIcons.Star, null, tint = AppColors.Gold, modifier = Modifier.size(13.dp))
                                     Spacer(modifier = Modifier.width(3.dp))
                                     Text(scoreText, color = AppColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 }
@@ -505,7 +494,7 @@ private fun FullBleedHeroSlider(
                                 contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
                                 modifier = Modifier.height(42.dp)
                             ) {
-                                Icon(Icons.Filled.Info, null, modifier = Modifier.size(17.dp))
+                                Icon(AppIcons.Info, null, modifier = Modifier.size(17.dp))
                                 Spacer(modifier = Modifier.width(7.dp))
                                 Text("Details", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                             }
@@ -589,10 +578,10 @@ private fun HomeSectionRow(
             )
             if (section.mainPageRef != null && section.items.size >= 4) {
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    imageVector = AppIcons.ChevronRight,
                     contentDescription = "See all",
                     tint = AppColors.TextSecondary,
-                    modifier = Modifier.size(20.dp)
+                    modifier = Modifier.size(18.dp)
                 )
             }
         }

@@ -260,8 +260,10 @@ class MetaViewModel : ViewModel() {
             } else {
                 val effectiveSubCount = maxOf(current.subtitleCount, incoming.subtitleCount)
                 val updatedServer = incoming.copy(subtitleCount = effectiveSubCount)
+                val sortedServers = (current.servers + updatedServer)
+                    .sortedByDescending { qualityRank(it.qualityLabel) }
                 current.copy(
-                    servers = current.servers + updatedServer,
+                    servers = sortedServers,
                     subtitleCount = effectiveSubCount,
                     errorMessage = null
                 )
@@ -279,6 +281,20 @@ class MetaViewModel : ViewModel() {
                     srv.copy(subtitleCount = maxOf(srv.subtitleCount, targetCount))
                 }
             )
+        }
+    }
+
+    private fun qualityRank(qualityLabel: String): Int {
+        val q = qualityLabel.trim().lowercase()
+        if (q.isBlank()) return 0
+        return when {
+            q.contains("4k") || q.contains("2160") || q.contains("uhd") -> 600
+            q.contains("1440") || q.contains("2k") || q.contains("qhd") -> 500
+            q.contains("1080") || q.contains("fhd") -> 400
+            q.contains("720") || q.contains("hd") -> 300
+            q.contains("480") || q.contains("sd") -> 200
+            q.contains("360") -> 100
+            else -> Regex("(\\d{3,4})p?").find(q)?.groupValues?.getOrNull(1)?.toIntOrNull()?.coerceIn(1, 999) ?: 50
         }
     }
 

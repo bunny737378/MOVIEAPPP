@@ -144,9 +144,14 @@ class WebViewResolver(
 
         main {
             try {
+                if (!CloudflareSession.isAppForeground) {
+                    shouldExit.set(true)
+                    return@main
+                }
                 val ctx = resolveContext()
                     ?: throw RuntimeException("No base context in WebViewResolver")
 
+                CloudflareSession.markWebViewUsed()
                 val createdWebView = WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true

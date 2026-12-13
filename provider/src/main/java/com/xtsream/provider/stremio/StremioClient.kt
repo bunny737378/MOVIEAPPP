@@ -74,6 +74,9 @@ object StremioClient {
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
+    private fun encodeSegmentPreservingColon(value: String): String =
+        value.split(':').joinToString(":") { encodeSegment(it) }
+
     private fun buildExtraPath(extraArgs: LinkedHashMap<String, String>): String {
         if (extraArgs.isEmpty()) return ""
         return extraArgs.entries.joinToString("&") { (k, v) ->
@@ -192,10 +195,14 @@ object StremioClient {
 
         val encodedType = encodeSegment(type)
         val encodedId = encodeSegment(id)
+        val colonId = if (id.contains(':')) encodeSegmentPreservingColon(id) else null
 
         for (addon in candidates) {
             val url = "${addon.baseUrl}/meta/$encodedType/$encodedId.json${addon.querySuffix}"
             val parsed = fetchMetaFromUrl(url, defaultType = type)
+                ?: colonId?.let { raw ->
+                    fetchMetaFromUrl("${addon.baseUrl}/meta/$encodedType/$raw.json${addon.querySuffix}", defaultType = type)
+                }
             if (parsed != null) return@withContext parsed
         }
 
@@ -277,28 +284,38 @@ object StremioClient {
 
         val encodedType = encodeSegment(type)
         val encodedId = encodeSegment(videoId)
+        val colonId = if (videoId.contains(':')) encodeSegmentPreservingColon(videoId) else null
 
         coroutineScope {
             candidates.map { addon ->
                 async(Dispatchers.IO) {
                     try {
-                        val url = "${addon.baseUrl}/stream/$encodedType/$encodedId.json${addon.querySuffix}"
-                        val text = withTimeoutOrNull(25_000L) {
-                            app.get(
-                                url = url,
-                                headers = requestHeaders,
-                                cacheTime = 1,
-                                cacheUnit = TimeUnit.MINUTES
-                            ).text.trim()
-                        } ?: return@async
-                        if (!text.startsWith("{")) return@async
-                        val root = runCatching { JSONObject(text) }.getOrNull() ?: return@async
-                        val arr = root.optJSONArray("streams") ?: return@async
-                        val parsed = buildList(arr.length()) {
-                            for (i in 0 until arr.length()) {
-                                val obj = arr.optJSONObject(i) ?: continue
-                                parseStream(obj, addon.manifest.name)?.let { add(it) }
+                        val candidateUrls = buildList {
+                            add("${addon.baseUrl}/stream/$encodedType/$encodedId.json${addon.querySuffix}")
+                            if (colonId != null && colonId != encodedId) {
+                                add("${addon.baseUrl}/stream/$encodedType/$colonId.json${addon.querySuffix}")
                             }
+                        }
+                        var parsed: List<StremioStream> = emptyList()
+                        for (url in candidateUrls) {
+                            val text = withTimeoutOrNull(22_000L) {
+                                app.get(
+                                    url = url,
+                                    headers = requestHeaders,
+                                    cacheTime = 1,
+                                    cacheUnit = TimeUnit.MINUTES
+                                ).text.trim()
+                            } ?: continue
+                            if (!text.startsWith("{")) continue
+                            val root = runCatching { JSONObject(text) }.getOrNull() ?: continue
+                            val arr = root.optJSONArray("streams") ?: continue
+                            parsed = buildList(arr.length()) {
+                                for (i in 0 until arr.length()) {
+                                    val obj = arr.optJSONObject(i) ?: continue
+                                    parseStream(obj, addon.manifest.name)?.let { add(it) }
+                                }
+                            }
+                            if (parsed.isNotEmpty()) break
                         }
                         if (parsed.isNotEmpty()) {
                             onAddonStreams(addon, parsed)

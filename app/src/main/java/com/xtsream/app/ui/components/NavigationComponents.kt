@@ -7,13 +7,6 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Search
-import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -35,11 +28,11 @@ enum class MainTab(
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    Home("Home", Icons.Filled.Home, Icons.Outlined.Home),
-    Search("Search", Icons.Filled.Search, Icons.Outlined.Search),
+    Home("Home", AppIcons.Home, AppIcons.HomeOutlined),
+    Search("Search", AppIcons.Search, AppIcons.SearchOutlined),
     Library("Library", AppIcons.Bookmarks, AppIcons.BookmarksOutlined),
-    Providers("Providers", AppIcons.Extension, AppIcons.Extension),
-    Settings("Settings", Icons.Filled.Settings, Icons.Outlined.Settings)
+    Providers("Providers", AppIcons.Extension, AppIcons.ExtensionOutlined),
+    Settings("Settings", AppIcons.Settings, AppIcons.SettingsOutlined)
 }
 
 /**

@@ -7,8 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -185,7 +183,7 @@ fun PosterCard(
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Filled.Star,
+                                    imageVector = AppIcons.Star,
                                     contentDescription = null,
                                     tint = AppColors.OnGold,
                                     modifier = Modifier.size(9.dp)
@@ -501,7 +499,7 @@ fun NotchedEpisodeThumbnail(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Icon(Icons.Filled.Star, null, tint = AppColors.OnGold, modifier = Modifier.size(8.dp))
+                            Icon(AppIcons.Star, null, tint = AppColors.OnGold, modifier = Modifier.size(8.dp))
                             Text(
                                 text = score,
                                 color = AppColors.OnGold,
@@ -649,7 +647,7 @@ fun MediaListRowCard(
                     val scoreText = item.score?.takeIf { it.isNotBlank() }
                     if (scoreText != null) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Star, null, tint = AppColors.Gold, modifier = Modifier.size(12.dp))
+                            Icon(AppIcons.Star, null, tint = AppColors.Gold, modifier = Modifier.size(12.dp))
                             Spacer(modifier = Modifier.width(2.dp))
                             Text(scoreText, color = AppColors.Gold, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }

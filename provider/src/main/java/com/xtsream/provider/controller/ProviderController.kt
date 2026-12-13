@@ -16,6 +16,8 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import com.xtsream.provider.data.AddSourceOutcome
+import com.xtsream.provider.data.CacheBreakdown
+import com.xtsream.provider.data.CacheCategory
 import com.xtsream.provider.data.HomeLoadResult
 import com.xtsream.provider.data.HomeSection
 import com.xtsream.provider.data.InstalledPluginInfo
@@ -146,6 +148,16 @@ object ProviderController {
 
     fun clearHttpCache(context: Context): Long =
         ExtensionController.clearHttpCache(context)
+
+    fun getCacheBreakdown(context: Context): CacheBreakdown =
+        ExtensionController.getCacheBreakdown(context)
+
+    fun clearCacheCategory(context: Context, category: CacheCategory): Long =
+        ExtensionController.clearCacheCategory(context, category)
+
+    fun cancelRepoPreload() {
+        ExtensionController.cancelRepoPreload()
+    }
 
     fun selectProvider(providerKey: String) {
         val entry = ExtensionController.getProviderByKey(providerKey) ?: return
@@ -676,7 +688,9 @@ object ProviderController {
             else -> "DIRECT"
         }
         val displayTitle = rawName.replace('\n', ' ').trim().ifBlank { addonName }
-        val extra = rawTitle.replace("\n", " • ").trim().takeIf { it.isNotBlank() && it != displayTitle }
+        val sizeStr = videoSize?.takeIf { it > 0L }?.let { formatBytesCompact(it) }
+        val descLine = rawTitle.replace("\n", " • ").trim().takeIf { it.isNotBlank() && it != displayTitle }
+        val extra = listOfNotNull(sizeStr, descLine).joinToString(" • ").ifBlank { null }
         return StreamServerItem(
             id = "${addonName}_${link}_${fileIdx ?: 0}",
             name = displayTitle,
@@ -688,6 +702,16 @@ object ProviderController {
             extraInfo = extra,
             subtitleCount = subtitlesCount
         )
+    }
+
+    private fun formatBytesCompact(bytes: Long): String {
+        if (bytes < 1024L * 1024L) return "${(bytes / 1024.0).toInt()} KB"
+        val mb = bytes / (1024.0 * 1024.0)
+        return if (mb >= 1024.0) {
+            String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+        } else {
+            String.format(java.util.Locale.US, "%.0f MB", mb)
+        }
     }
 
     private fun detectAudioTag(text: String): String? {

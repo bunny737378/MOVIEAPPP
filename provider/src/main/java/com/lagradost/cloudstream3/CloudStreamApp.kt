@@ -9,7 +9,10 @@ import android.os.Build
 import androidx.fragment.app.Fragment
 import coil3.ImageLoader
 import coil3.PlatformContext
+import android.os.Bundle
 import coil3.SingletonImageLoader
+import coil3.disk.DiskCache
+import coil3.memory.MemoryCache
 import com.lagradost.api.setContext
 import com.lagradost.cloudstream3.network.initClient
 import com.lagradost.cloudstream3.plugins.PluginManager
@@ -20,10 +23,12 @@ import com.lagradost.cloudstream3.utils.DataStore.removeKey
 import com.lagradost.cloudstream3.utils.DataStore.removeKeys
 import com.lagradost.cloudstream3.utils.DataStore.setKey
 import com.xtsream.provider.BuildConfig
+import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.io.FileNotFoundException
 import java.io.PrintStream
 import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.system.exitProcess
 
 class ExceptionHandler(
@@ -57,6 +62,8 @@ class ExceptionHandler(
 
 class CloudStreamApp : Application(), SingletonImageLoader.Factory {
 
+    private val startedActivities = AtomicInteger(0)
+
     @OptIn(UnsafeSSL::class)
     override fun onCreate() {
         super.onCreate()
@@ -64,6 +71,27 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
         runCatching { app.initClient(this) }
         runCatching { insecureApp.initClient(this, ignoreSSL = true) }
         AppDebug.isDebug = BuildConfig.DEBUG
+
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) {
+                val count = startedActivities.incrementAndGet()
+                if (count == 1) {
+                    onAppVisibilityChanged?.invoke(true)
+                }
+            }
+            override fun onActivityResumed(activity: Activity) = Unit
+            override fun onActivityPaused(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) {
+                val remaining = startedActivities.decrementAndGet().coerceAtLeast(0)
+                startedActivities.set(remaining)
+                if (remaining == 0 && !activity.isChangingConfigurations) {
+                    onAppVisibilityChanged?.invoke(false)
+                }
+            }
+            override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) = Unit
+            override fun onActivityDestroyed(activity: Activity) = Unit
+        })
     }
 
     override fun attachBaseContext(base: Context?) {
@@ -72,12 +100,57 @@ class CloudStreamApp : Application(), SingletonImageLoader.Factory {
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader {
-        // Coil module will be initialized globally when first loadImage() is invoked.
-        return ImageLoader.Builder(context).build()
+        val cacheDir = File(applicationContext.cacheDir, "image_cache").apply { mkdirs() }
+        return ImageLoader.Builder(context)
+            .memoryCache {
+                MemoryCache.Builder()
+                    .maxSizePercent(context, 0.18)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.toOkioPath())
+                    .maxSizeBytes(64L * 1024L * 1024L) // 64 MiB hard cap
+                    .build()
+            }
+            .build()
     }
 
     companion object {
         var exceptionHandler: ExceptionHandler? = null
+
+        @Volatile
+        var onAppVisibilityChanged: ((isForeground: Boolean) -> Unit)? = null
+
+        fun getImageCacheSizeBytes(context: Context): Long {
+            val loaderSize = runCatching { SingletonImageLoader.get(context).diskCache?.size }.getOrNull()
+            if (loaderSize != null && loaderSize > 0L) return loaderSize
+            val dir = File(context.applicationContext.cacheDir, "image_cache")
+            val legacyDir = File(context.applicationContext.cacheDir, "coil3_disk_cache")
+            return listOf(dir, legacyDir).sumOf { d ->
+                if (d.exists()) d.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+            }
+        }
+
+        fun clearImageCache(context: Context): Long {
+            val before = getImageCacheSizeBytes(context)
+            runCatching {
+                val loader = SingletonImageLoader.get(context)
+                loader.memoryCache?.clear()
+                loader.diskCache?.clear()
+            }
+            listOf(
+                File(context.applicationContext.cacheDir, "image_cache"),
+                File(context.applicationContext.cacheDir, "coil3_disk_cache")
+            ).forEach { dir ->
+                if (dir.exists()) {
+                    dir.listFiles()?.forEach { child ->
+                        if (child.name != "journal") runCatching { child.deleteRecursively() }
+                    }
+                }
+            }
+            return before
+        }
 
         /** Use to get Activity from Context. */
         tailrec fun Context.getActivity(): Activity? {

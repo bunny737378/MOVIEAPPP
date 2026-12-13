@@ -28,6 +28,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.zip.GZIPInputStream
 
+import android.os.Build
+import java.io.File
+
 object CloudflareSession {
     @Volatile
     var webViewUserAgent: String = USER_AGENT
@@ -35,6 +38,12 @@ object CloudflareSession {
 
     @Volatile
     private var uaResolved: Boolean = false
+
+    @Volatile
+    var isAppForeground: Boolean = true
+        private set
+
+    private val webViewInitialized = AtomicBoolean(false)
 
     fun init(context: Context) {
         if (uaResolved) return
@@ -46,6 +55,81 @@ object CloudflareSession {
             webViewUserAgent = ua
             WebViewResolver.webViewUserAgent = ua
         }
+    }
+
+    fun markWebViewUsed() {
+        webViewInitialized.set(true)
+    }
+
+    fun onAppBackgrounded(context: Context) {
+        isAppForeground = false
+        if (!webViewInitialized.get()) return
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val wv = WebView(context.applicationContext)
+                wv.pauseTimers()
+                wv.destroy()
+            }
+        }
+    }
+
+    fun onAppForegrounded(context: Context) {
+        isAppForeground = true
+        if (!webViewInitialized.get()) return
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val wv = WebView(context.applicationContext)
+                wv.resumeTimers()
+                wv.destroy()
+            }
+        }
+    }
+
+    fun getWebCacheSizeBytes(context: Context): Long {
+        val appCtx = context.applicationContext
+        val dirs = buildList {
+            add(File(appCtx.cacheDir, "WebView"))
+            appCtx.getDir("webview", Context.MODE_PRIVATE)?.let { add(it) }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                add(File(appCtx.dataDir, "app_webview"))
+            } else {
+                appCtx.filesDir.parentFile?.let { add(File(it, "app_webview")) }
+            }
+        }
+        return dirs.distinctBy { it.absolutePath }.sumOf { dir ->
+            if (dir.exists()) dir.walkTopDown().filter { it.isFile }.sumOf { it.length() } else 0L
+        }
+    }
+
+    fun clearWebCookiesAndCache(context: Context): Long {
+        val before = getWebCacheSizeBytes(context)
+        CloudflareSolver.clearSolvedState()
+        CloudflareVerifier.clearAllState()
+        runCatching {
+            val cm = CookieManager.getInstance()
+            cm.removeAllCookies(null)
+            cm.removeSessionCookies(null)
+            cm.flush()
+        }
+        val appCtx = context.applicationContext
+        val dirs = listOfNotNull(
+            File(appCtx.cacheDir, "WebView"),
+            File(appCtx.cacheDir, "org.chromium.android_webview")
+        )
+        dirs.forEach { dir ->
+            if (dir.exists()) runCatching { dir.deleteRecursively() }
+        }
+        if (webViewInitialized.get()) {
+            Handler(Looper.getMainLooper()).post {
+                runCatching {
+                    val wv = WebView(appCtx)
+                    wv.clearCache(true)
+                    wv.clearHistory()
+                    wv.destroy()
+                }
+            }
+        }
+        return before
     }
 
     fun effectiveUserAgent(): String {
@@ -140,6 +224,12 @@ object CloudflareVerifier {
     fun dismissVerification() {
         _pendingVerificationUrl.value = null
     }
+
+    fun clearAllState() {
+        blockedHosts.clear()
+        lastPromptedHosts.clear()
+        _pendingVerificationUrl.value = null
+    }
 }
 
 /**
@@ -153,6 +243,10 @@ object CloudflareSolver {
 
     private val solvedAt = ConcurrentHashMap<String, Long>()
     private val locks = ConcurrentHashMap<String, Any>()
+
+    fun clearSolvedState() {
+        solvedAt.clear()
+    }
 
     fun markSolved(host: String) {
         solvedAt[host.lowercase()] = System.currentTimeMillis()
@@ -171,6 +265,7 @@ object CloudflareSolver {
         referer: String? = null,
         timeoutMs: Long = 18_000L
     ): Boolean {
+        if (!CloudflareSession.isAppForeground) return false
         val host = CloudflareSession.hostOf(url) ?: return false
         val lock = locks.getOrPut(host) { Any() }
         return synchronized(lock) {
@@ -220,6 +315,7 @@ object CloudflareSolver {
 
         main.post {
             try {
+                CloudflareSession.markWebViewUsed()
                 val wv = WebView(ctx).apply {
                     settings.javaScriptEnabled = true
                     settings.domStorageEnabled = true
@@ -341,9 +437,13 @@ class ExtensionCloudflareInterceptor : Interceptor {
         if (jar.isBlank()) return request
         val existing = request.header("Cookie")
         val merged = if (existing.isNullOrBlank()) jar else "$jar; $existing"
-        val builder = request.newBuilder().header("Cookie", merged)
+        val builder = request.newBuilder()
+            .removeHeader("cookie")
+            .header("Cookie", merged)
         if (jar.contains("cf_clearance")) {
-            builder.header("User-Agent", CloudflareSession.effectiveUserAgent())
+            builder.removeHeader("user-agent")
+                .removeHeader("User-Agent")
+                .header("User-Agent", CloudflareSession.effectiveUserAgent())
         }
         return builder.build()
     }

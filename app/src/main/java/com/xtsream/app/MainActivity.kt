@@ -224,11 +224,16 @@ private fun MovieAppRoot() {
     // Real Android Predictive Back Gesture state for the top active overlay
     val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
+    val closingOverlayIds = remember { mutableStateMapOf<Long, Boolean>() }
 
-    fun popTopOverlay() {
-        if (overlayStack.isNotEmpty()) {
-            overlayStack.removeAt(overlayStack.lastIndex)
-        }
+    fun popOverlayById(id: Long) {
+        closingOverlayIds.remove(id)
+        overlayStack.removeAll { it.id == id }
+    }
+
+    fun requestAnimatedCloseTopOverlay() {
+        val top = overlayStack.lastOrNull() ?: return
+        closingOverlayIds[top.id] = true
     }
 
     BackHandler(enabled = overlayStack.isEmpty() && selectedTab != MainTab.Home) {
@@ -236,14 +241,22 @@ private fun MovieAppRoot() {
     }
 
     PredictiveBackHandler(enabled = overlayStack.isNotEmpty()) { progressFlow: Flow<BackEventCompat> ->
+        var hadPredictiveEvents = false
         try {
             progressFlow.collect { backEvent ->
+                if (backEvent.progress > 0.01f) {
+                    hadPredictiveEvents = true
+                }
                 backSwipeEdge = backEvent.swipeEdge
                 backProgress.snapTo(backEvent.progress.coerceIn(0f, 1f))
             }
-            // Predictive back ONLY: once committed, pop immediately with NO extra exit/hide animation!
-            popTopOverlay()
-            backProgress.snapTo(0f)
+            if (hadPredictiveEvents) {
+                overlayStack.lastOrNull()?.let { popOverlayById(it.id) }
+                backProgress.snapTo(0f)
+            } else {
+                backProgress.snapTo(0f)
+                requestAnimatedCloseTopOverlay()
+            }
         } catch (_: CancellationException) {
             backProgress.animateTo(
                 targetValue = 0f,
@@ -273,6 +286,7 @@ private fun MovieAppRoot() {
                 when (selectedTab) {
                     MainTab.Home -> HomeScreen(
                         homeViewModel = homeViewModel,
+                        glassState = tabGlassState,
                         blurRadiusDp = blurRadius,
                         barsVisible = homeBarsVisible,
                         onBarsVisibilityChange = { homeBarsVisible = it },
@@ -349,16 +363,19 @@ private fun MovieAppRoot() {
         // and closing uses ONLY live Android Predictive Back (no extra exit/hide animation!).
         overlayStack.forEachIndexed { index, overlay ->
             val isTop = index == overlayStack.lastIndex
+            val isClosing = closingOverlayIds[overlay.id] == true
             key(overlay.id) {
                 OverlayAnimatedLayer(
                     overlay = overlay,
                     isTop = isTop,
+                    isClosing = isClosing,
                     rootWidthPx = rootWidthPx,
                     rootHeightPx = rootHeightPx,
-                    predictiveBackProgress = if (isTop) backProgress.value else 0f,
+                    predictiveBackProgress = if (isTop && !isClosing) backProgress.value else 0f,
                     backSwipeEdge = backSwipeEdge,
                     onResetBackProgress = { backProgress.snapTo(0f) },
-                    onRequestClose = { popTopOverlay() },
+                    onStartClose = { closingOverlayIds[overlay.id] = true },
+                    onFinishClose = { popOverlayById(overlay.id) },
                     onMediaClick = ::openMeta
                 )
             }
@@ -378,30 +395,52 @@ private fun MovieAppRoot() {
 private fun OverlayAnimatedLayer(
     overlay: AppOverlay,
     isTop: Boolean,
+    isClosing: Boolean,
     rootWidthPx: Float,
     rootHeightPx: Float,
     predictiveBackProgress: Float,
     backSwipeEdge: Int,
     onResetBackProgress: suspend () -> Unit,
-    onRequestClose: () -> Unit,
+    onStartClose: () -> Unit,
+    onFinishClose: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit
 ) {
     val density = LocalDensity.current
     val animProgress = remember(overlay.id) { Animatable(0f) }
-    var hasFinishedOpen by remember(overlay.id) { mutableStateOf(false) }
     val originBounds = (overlay as? AppOverlay.Meta)?.originBounds
 
-    // Open animation: runs ONCE per overlay instance when pushed (expands from poster card if bounds exist)
+    val hasValidCardOrigin = originBounds != null &&
+        originBounds.width > 16f &&
+        originBounds.height > 16f &&
+        originBounds.right > 0f &&
+        originBounds.bottom > 0f &&
+        originBounds.left < rootWidthPx &&
+        originBounds.top < rootHeightPx
+
+    // Open animation: runs ONCE per overlay instance when pushed
     LaunchedEffect(overlay.id) {
         onResetBackProgress()
         animProgress.animateTo(
             targetValue = 1f,
             animationSpec = tween(
-                durationMillis = if (originBounds != null) 300 else 230,
+                durationMillis = if (hasValidCardOrigin) 300 else 230,
                 easing = FastOutSlowInEasing
             )
         )
-        hasFinishedOpen = true
+    }
+
+    // Reverse close animation: shrinks cleanly back into source poster card when closed via back button
+    LaunchedEffect(overlay.id, isClosing) {
+        if (isClosing) {
+            animProgress.animateTo(
+                targetValue = 0f,
+                animationSpec = tween(
+                    durationMillis = if (hasValidCardOrigin) 260 else 200,
+                    easing = FastOutSlowInEasing
+                )
+            )
+            onFinishClose()
+        }
     }
 
     val p = animProgress.value
@@ -419,16 +458,8 @@ private fun OverlayAnimatedLayer(
             ) {}
     )
 
-    val hasValidCardOrigin = originBounds != null &&
-        originBounds.width > 16f &&
-        originBounds.height > 16f &&
-        originBounds.right > 0f &&
-        originBounds.bottom > 0f &&
-        originBounds.left < rootWidthPx &&
-        originBounds.top < rootHeightPx
-
-    // Card expand ONLY while opening; once opened, ONLY live predictive back drives movement
-    val useCardExpand = hasValidCardOrigin && !hasFinishedOpen && bp == 0f
+    // Use card bounds expansion/collapse during both open (0->1) and close (1->0)
+    val useCardExpand = hasValidCardOrigin && bp == 0f
 
     val cornerRadius = if (useCardExpand) {
         (14f * (1f - p)).dp
@@ -446,6 +477,11 @@ private fun OverlayAnimatedLayer(
         val curScaleY = startScaleY + (1f - startScaleY) * p
         val baseTx = originBounds.left * (1f - p)
         val baseTy = originBounds.top * (1f - p)
+        val cardAlpha = if (isClosing) {
+            (p * 1.45f).coerceIn(0f, 1f)
+        } else {
+            (0.35f + 0.65f * (p * 1.6f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+        }
 
         Modifier
             .fillMaxSize()
@@ -455,7 +491,7 @@ private fun OverlayAnimatedLayer(
                 scaleY = curScaleY
                 translationX = baseTx
                 translationY = baseTy
-                alpha = (0.35f + 0.65f * (p * 1.6f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                alpha = cardAlpha
             }
     } else {
         val enterScale = 0.94f + (0.06f * p)
@@ -472,7 +508,7 @@ private fun OverlayAnimatedLayer(
                 scaleY = enterScale * backScale
                 translationX = backTranslateX
                 translationY = enterTranslateY
-                alpha = if (bp > 0f) 1f else (0.35f + 0.65f * p).coerceIn(0f, 1f)
+                alpha = if (bp > 0f) 1f else if (isClosing) p.coerceIn(0f, 1f) else (0.35f + 0.65f * p).coerceIn(0f, 1f)
             }
     }
 
@@ -492,7 +528,7 @@ private fun OverlayAnimatedLayer(
     ) {
         RenderOverlayScreen(
             overlay = overlay,
-            onBack = onRequestClose,
+            onBack = { if (!isClosing) onStartClose() },
             onMediaClick = onMediaClick
         )
     }

@@ -145,7 +145,7 @@ fun GlassBackdropBox(
                 )
         )
 
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box {
             content()
         }
     }

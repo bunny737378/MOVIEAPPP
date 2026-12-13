@@ -60,4 +60,20 @@ object PluginIconCache {
             null
         }
     }
+
+    fun getCacheSizeBytes(context: Context): Long {
+        val dir = File(context.applicationContext.filesDir, DIR_NAME)
+        if (!dir.exists()) return 0L
+        return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    fun clearCache(context: Context): Long {
+        val dir = File(context.applicationContext.filesDir, DIR_NAME)
+        if (!dir.exists()) return 0L
+        val total = dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        runCatching {
+            dir.listFiles()?.forEach { it.deleteRecursively() }
+        }
+        return total
+    }
 }

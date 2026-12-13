@@ -15,6 +15,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,19 +25,14 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +65,7 @@ import kotlin.math.roundToInt
 /**
  * Hard YouTube-Style Docked Bottom Panel:
  * - Sized by [panelHeight] to rise up cleanly to meet the exact bottom edge of the 16:9 top banner.
- * - Softened hairline white divider beneath header.
+ * - Optional [headerTrailing] slot placed on the right before the Close button.
  */
 @Composable
 internal fun HardDockedPanel(
@@ -78,6 +74,7 @@ internal fun HardDockedPanel(
     panelHeight: Dp,
     showScrim: Boolean = true,
     onDismiss: () -> Unit,
+    headerTrailing: (@Composable RowScope.() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
     BackHandler(enabled = visible) { onDismiss() }
@@ -176,15 +173,22 @@ internal fun HardDockedPanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = 20.dp, end = 10.dp, top = 6.dp, bottom = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = title,
                             color = AppColors.TextPrimary,
                             fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        if (headerTrailing != null) {
+                            Spacer(modifier = Modifier.width(8.dp))
+                            headerTrailing()
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
                         IconButton(
                             onClick = onDismiss,
                             modifier = Modifier
@@ -192,10 +196,10 @@ internal fun HardDockedPanel(
                                 .testTag("meta_panel_close_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.Close,
+                                imageVector = AppIcons.Close,
                                 contentDescription = "Close",
                                 tint = AppColors.Primary,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                     }
@@ -227,76 +231,153 @@ internal fun DescriptionPanelBody(
     meta: MetaUiData,
     detailRows: List<Pair<String, String>>
 ) {
+    val context = LocalContext.current
+    val posterUrl = meta.posterUrl ?: meta.backgroundUrl
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+            .padding(horizontal = 20.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        Text(
-            text = meta.title,
-            color = AppColors.TextPrimary,
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold,
-            lineHeight = 23.sp
-        )
-
-        val stats = remember(meta.sourceDisplayName, meta.typeLabel, meta.year, meta.score) {
-            buildList {
-                meta.sourceDisplayName.trim().takeIf { it.isNotBlank() }?.let { add(it to "Source") }
-                meta.typeLabel.trim().takeIf { it.isNotBlank() }?.let { add(it to "Type") }
-                meta.year?.takeIf { it > 0 }?.let { add(it.toString() to "Release") }
-                meta.score?.takeIf { it.isNotBlank() }?.let { add("★ $it" to "Rating") }
-            }
-        }
-
-        if (stats.isNotEmpty()) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
+        // Editorial Poster + Title Header Card
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(92.dp)
+                    .aspectRatio(2f / 3f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.SurfaceCard)
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                stats.forEach { (value, label) ->
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(horizontal = 4.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = value,
-                            color = if (label == "Rating") AppColors.Gold else AppColors.TextPrimary,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = label,
-                            color = AppColors.TextMuted,
-                            fontSize = 11.sp,
-                            maxLines = 1,
-                            textAlign = TextAlign.Center
-                        )
+                if (!posterUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = buildCoilRequest(context, posterUrl, meta.posterHeaders),
+                        contentDescription = meta.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Icon(AppIcons.Movie, null, tint = AppColors.TextMuted, modifier = Modifier.size(24.dp))
+                }
+            }
+
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = meta.title,
+                    color = AppColors.TextPrimary,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    lineHeight = 24.sp
+                )
+
+                val quickMeta = listOfNotNull(
+                    meta.typeLabel.takeIf { it.isNotBlank() },
+                    meta.year?.takeIf { it > 0 }?.toString(),
+                    meta.durationMinutes?.takeIf { it > 0 }?.let { "${it}m" }
+                ).joinToString("  •  ")
+
+                if (quickMeta.isNotBlank()) {
+                    Text(
+                        text = quickMeta,
+                        color = AppColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    meta.score?.takeIf { it.isNotBlank() }?.let { s ->
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(AppColors.Gold.copy(alpha = 0.14f))
+                                .border(0.6.dp, AppColors.Gold.copy(alpha = 0.36f), RoundedCornerShape(50))
+                                .padding(horizontal = 8.dp, vertical = 3.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Icon(AppIcons.Star, null, tint = AppColors.Gold, modifier = Modifier.size(11.dp))
+                            Text(
+                                text = s,
+                                color = AppColors.Gold,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    meta.sourceDisplayName.trim().takeIf { it.isNotBlank() }?.let { src ->
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(AppColors.SurfaceCard)
+                                .border(0.6.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(50))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = src,
+                                color = AppColors.TextPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
         }
 
+        // Classic Tonal Synopsis Box
         if (meta.plot.isNotBlank()) {
-            Text(
-                text = meta.plot,
-                color = AppColors.TextSecondary,
-                fontSize = 14.sp,
-                lineHeight = 21.sp
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.SurfaceCard)
+                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "SYNOPSIS",
+                    color = AppColors.TextMuted,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.2.sp
+                )
+                Text(
+                    text = meta.plot,
+                    color = AppColors.TextPrimary.copy(alpha = 0.90f),
+                    fontSize = 13.5.sp,
+                    lineHeight = 21.sp
+                )
+            }
         }
 
+        // Details Specification Table
         if (detailRows.isNotEmpty()) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.16f))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.SurfaceCard)
+                    .border(0.6.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+            ) {
                 detailRows.forEachIndexed { index, (label, value) ->
                     Row(
                         modifier = Modifier
@@ -308,7 +389,7 @@ internal fun DescriptionPanelBody(
                         Text(
                             text = label,
                             color = AppColors.TextMuted,
-                            fontSize = 13.sp,
+                            fontSize = 12.5.sp,
                             fontWeight = FontWeight.Medium,
                             modifier = Modifier.widthIn(min = 84.dp)
                         )
@@ -316,14 +397,14 @@ internal fun DescriptionPanelBody(
                         Text(
                             text = value,
                             color = AppColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.End,
                             modifier = Modifier.weight(1f)
                         )
                     }
                     if (index < detailRows.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
+                        HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.10f))
                     }
                 }
             }
@@ -332,10 +413,11 @@ internal fun DescriptionPanelBody(
         if (meta.actors.isNotEmpty()) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "Cast",
-                    color = AppColors.TextPrimary,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                    text = "CAST",
+                    color = AppColors.TextMuted,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 1.1.sp
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 LazyRow(
@@ -385,7 +467,7 @@ internal fun RangeGridPanelBody(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .height(44.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (selected) AppColors.Primary else Color.Transparent)
                             .border(
@@ -429,7 +511,7 @@ internal fun MinimizedStreamFloatingBox(
     Row(
         modifier = Modifier
             .width(138.dp)
-            .heightIn(min = 56.dp)
+            .heightIn(min = 54.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(AppColors.SurfaceElevated)
             .border(
@@ -460,7 +542,7 @@ internal fun MinimizedStreamFloatingBox(
             )
         }
         Icon(
-            imageVector = Icons.Filled.KeyboardArrowUp,
+            imageVector = AppIcons.ChevronUp,
             contentDescription = "Expand servers",
             tint = AppColors.Primary,
             modifier = Modifier.size(18.dp)
@@ -473,42 +555,65 @@ internal fun StreamServersPanelBody(
     streamState: StreamSheetState,
     onRetry: () -> Unit
 ) {
+    var selectedQuality by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
+    var selectedAudio by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
+
+    val availableQualities = remember(streamState.servers) {
+        streamState.servers
+            .map { it.qualityLabel.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
+    val availableAudioTags = remember(streamState.servers) {
+        streamState.servers
+            .mapNotNull { it.audioTag?.trim()?.takeIf { t -> t.isNotBlank() } }
+            .distinctBy { it.lowercase() }
+    }
+
+    // Filter rule: servers missing a quality or audio tag are ALWAYS retained
+    val filteredServers = remember(streamState.servers, selectedQuality, selectedAudio) {
+        streamState.servers.filter { srv ->
+            val qOk = selectedQuality == null ||
+                srv.qualityLabel.isBlank() ||
+                srv.qualityLabel.equals(selectedQuality, ignoreCase = true)
+            val aOk = selectedAudio == null ||
+                srv.audioTag.isNullOrBlank() ||
+                srv.audioTag.equals(selectedAudio, ignoreCase = true)
+            qOk && aOk
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        // Optional subtle live status strip (NO episode title shown here)
-        if (streamState.isLoading || streamState.servers.isNotEmpty()) {
+        // Half-circle pill filters directly below header divider
+        if (streamState.servers.isNotEmpty() && (availableQualities.isNotEmpty() || availableAudioTags.isNotEmpty())) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (streamState.isLoading) "Searching sources..." else "Available sources",
-                    color = AppColors.TextSecondary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    if (streamState.isLoading) {
-                        M3InlineSpinner(size = 15.dp, color = AppColors.Primary)
-                    }
-                    Text(
-                        text = if (streamState.isLoading && streamState.servers.isEmpty()) {
-                            "Loading..."
-                        } else {
-                            "${streamState.servers.size} ${if (streamState.servers.size == 1) "server" else "servers"}"
-                        },
-                        color = AppColors.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
+                if (availableQualities.isNotEmpty()) {
+                    ServerFilterDropdownPill(
+                        prefix = "Quality",
+                        selectedValue = selectedQuality,
+                        options = availableQualities,
+                        tag = "server_filter_quality_pill",
+                        onSelect = { selectedQuality = it }
+                    )
+                }
+
+                if (availableAudioTags.isNotEmpty()) {
+                    ServerFilterDropdownPill(
+                        prefix = "Audio",
+                        selectedValue = selectedAudio,
+                        options = availableAudioTags,
+                        tag = "server_filter_audio_pill",
+                        onSelect = { selectedAudio = it }
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.14f))
+            HorizontalDivider(thickness = 0.5.dp, color = Color.White.copy(alpha = 0.12f))
         }
 
         when {
@@ -553,7 +658,7 @@ internal fun StreamServersPanelBody(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.testTag("meta_servers_retry_button")
                         ) {
-                            Icon(Icons.Filled.Refresh, null, tint = AppColors.TextPrimary, modifier = Modifier.size(16.dp))
+                            Icon(AppIcons.Refresh, null, tint = AppColors.TextPrimary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text("Retry", color = AppColors.TextPrimary, fontWeight = FontWeight.SemiBold)
                         }
@@ -564,17 +669,23 @@ internal fun StreamServersPanelBody(
             else -> {
                 LazyColumn(
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    contentPadding = PaddingValues(vertical = 4.dp)
                 ) {
                     itemsIndexed(
-                        items = streamState.servers,
+                        items = filteredServers,
                         key = { idx, srv -> "srv_${idx}_${srv.id}" }
                     ) { idx, server ->
                         StreamServerRow(
                             server = server,
                             index = idx
                         )
+                        if (idx < filteredServers.lastIndex) {
+                            HorizontalDivider(
+                                modifier = Modifier.padding(horizontal = 18.dp),
+                                thickness = 0.5.dp,
+                                color = Color.White.copy(alpha = 0.08f)
+                            )
+                        }
                     }
                 }
             }
@@ -582,10 +693,100 @@ internal fun StreamServersPanelBody(
     }
 }
 
+@Composable
+private fun ServerFilterDropdownPill(
+    prefix: String,
+    selectedValue: String?,
+    options: List<String>,
+    tag: String,
+    onSelect: (String?) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val isActive = selectedValue != null
+
+    Box {
+        Row(
+            modifier = Modifier
+                .height(30.dp)
+                .clip(RoundedCornerShape(50))
+                .background(if (isActive) AppColors.Primary else AppColors.SurfaceCard)
+                .border(
+                    width = if (isActive) 0.dp else 0.75.dp,
+                    color = if (isActive) Color.Transparent else Color.White.copy(alpha = 0.22f),
+                    shape = RoundedCornerShape(50)
+                )
+                .clickable { expanded = true }
+                .padding(horizontal = 12.dp)
+                .testTag(tag),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = if (selectedValue != null) "$prefix: $selectedValue" else "$prefix: All",
+                color = if (isActive) AppColors.OnPrimary else AppColors.TextPrimary,
+                fontSize = 11.5.sp,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
+                maxLines = 1
+            )
+            Icon(
+                imageVector = AppIcons.ChevronDown,
+                contentDescription = "Filter $prefix",
+                tint = if (isActive) AppColors.OnPrimary else AppColors.TextSecondary,
+                modifier = Modifier.size(13.dp)
+            )
+        }
+
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false },
+            containerColor = AppColors.SurfaceElevated,
+            shape = RoundedCornerShape(12.dp)
+        ) {
+            DropdownMenuItem(
+                text = {
+                    Text(
+                        text = "All",
+                        color = if (selectedValue == null) AppColors.Primary else AppColors.TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = if (selectedValue == null) FontWeight.Bold else FontWeight.Medium
+                    )
+                },
+                trailingIcon = if (selectedValue == null) {
+                    { Icon(AppIcons.Check, null, tint = AppColors.Primary, modifier = Modifier.size(15.dp)) }
+                } else null,
+                onClick = {
+                    onSelect(null)
+                    expanded = false
+                }
+            )
+            options.forEach { option ->
+                val isSelected = selectedValue.equals(option, ignoreCase = true)
+                DropdownMenuItem(
+                    text = {
+                        Text(
+                            text = option,
+                            color = if (isSelected) AppColors.Primary else AppColors.TextPrimary,
+                            fontSize = 13.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                        )
+                    },
+                    trailingIcon = if (isSelected) {
+                        { Icon(AppIcons.Check, null, tint = AppColors.Primary, modifier = Modifier.size(15.dp)) }
+                    } else null,
+                    onClick = {
+                        onSelect(option)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
 /**
- * Stroke-only 2-line server box:
+ * Plain borderless 2-line server row with half-circle pill badges:
  * - Line 1: Single-line auto-fitting server name
- * - Line 2: Quality pill + Type pill + CC icon with subtitle count + Audio (Sub/Dub) pill with icon
+ * - Line 2: Half-circle Quality, Type, CC, Sub/Dub pills + optional size info
  */
 @Composable
 private fun StreamServerRow(
@@ -595,22 +796,16 @@ private fun StreamServerRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color.Transparent)
-            .border(
-                border = BorderStroke(0.8.dp, Color.White.copy(alpha = 0.24f)),
-                shape = RoundedCornerShape(10.dp)
-            )
             .clickable { /* Playback wiring kept display-only */ }
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .padding(horizontal = 18.dp, vertical = 9.dp)
             .testTag("meta_server_row_$index"),
-        verticalArrangement = Arrangement.spacedBy(7.dp)
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
         AutoFitSingleLineText(
             text = server.name,
             color = AppColors.TextPrimary,
-            maxFontSizeSp = 13.5f,
-            minFontSizeSp = 8.5f,
+            maxFontSizeSp = 13f,
+            minFontSizeSp = 9f,
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.fillMaxWidth()
         )
@@ -618,19 +813,19 @@ private fun StreamServerRow(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             if (server.qualityLabel.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(50))
                         .background(AppColors.Primary)
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
                 ) {
                     Text(
                         text = server.qualityLabel,
                         color = AppColors.OnPrimary,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
@@ -640,47 +835,45 @@ private fun StreamServerRow(
             if (server.typeBadge.isNotBlank()) {
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
-                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(5.dp))
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp)
+                        .border(0.6.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(50))
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
                 ) {
                     Text(
                         text = server.typeBadge,
                         color = AppColors.TextSecondary,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
             }
 
-            // White CC icon + subtitle count inside compact pill box
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(5.dp))
+                    .clip(RoundedCornerShape(50))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(5.dp))
-                    .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                    .border(0.6.dp, Color.White.copy(alpha = 0.20f), RoundedCornerShape(50))
+                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(3.dp)
             ) {
                 Icon(
                     imageVector = AppIcons.ClosedCaption,
                     contentDescription = "Subtitles",
                     tint = AppColors.Primary,
-                    modifier = Modifier.size(12.dp)
+                    modifier = Modifier.size(10.5.dp)
                 )
                 Text(
                     text = "${server.subtitleCount}",
                     color = AppColors.TextPrimary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontWeight = FontWeight.Bold,
                     maxLines = 1
                 )
             }
 
-            // Sub / Dub pill box with icon + label
             if (!server.audioTag.isNullOrBlank()) {
                 val audioTag = server.audioTag.orEmpty()
                 val isDub = audioTag.equals("Dub", ignoreCase = true)
@@ -688,9 +881,9 @@ private fun StreamServerRow(
                 val icon = if (isDub) AppIcons.Mic else AppIcons.ClosedCaption
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
+                        .clip(RoundedCornerShape(50))
                         .background(pillBg)
-                        .padding(horizontal = 6.dp, vertical = 2.5.dp),
+                        .padding(horizontal = 7.dp, vertical = 1.5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
@@ -698,16 +891,26 @@ private fun StreamServerRow(
                         imageVector = icon,
                         contentDescription = audioTag,
                         tint = AppColors.AudioBadgeInk,
-                        modifier = Modifier.size(11.dp)
+                        modifier = Modifier.size(10.dp)
                     )
                     Text(
                         text = audioTag,
                         color = AppColors.AudioBadgeInk,
-                        fontSize = 10.sp,
+                        fontSize = 9.5.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
                 }
+            }
+
+            if (!server.extraInfo.isNullOrBlank()) {
+                Text(
+                    text = server.extraInfo.orEmpty(),
+                    color = AppColors.TextMuted,
+                    fontSize = 10.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }
@@ -735,7 +938,7 @@ private fun ActorItem(actor: MetaActorItem, headers: Map<String, String>) {
                     modifier = Modifier.fillMaxSize()
                 )
             } else {
-                Icon(Icons.Filled.Person, null, tint = AppColors.TextMuted, modifier = Modifier.size(24.dp))
+                Icon(AppIcons.Person, null, tint = AppColors.TextMuted, modifier = Modifier.size(24.dp))
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

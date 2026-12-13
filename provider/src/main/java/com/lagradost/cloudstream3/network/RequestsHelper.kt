@@ -33,11 +33,42 @@ private fun getOrCreateHttpCache(context: Context): Cache {
     }
 }
 
-fun clearSharedHttpCache(): Long {
-    val cache = sharedHttpCache ?: return 0L
-    val before = runCatching { cache.size() }.getOrDefault(0L)
-    runCatching { cache.evictAll() }
+fun getHttpCacheSizeBytes(context: Context): Long {
+    val liveSize = runCatching { sharedHttpCache?.size() }.getOrNull()
+    if (liveSize != null && liveSize > 0L) return liveSize
+    val dir = File(context.applicationContext.cacheDir, "http_cache")
+    if (!dir.exists()) return 0L
+    return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+}
+
+fun clearSharedHttpCache(context: Context? = null): Long {
+    val before: Long = context?.let { getHttpCacheSizeBytes(it) }
+        ?: runCatching { sharedHttpCache?.size() ?: 0L }.getOrDefault(0L)
+    runCatching { sharedHttpCache?.evictAll() }
+    if (context != null) {
+        val dir = File(context.applicationContext.cacheDir, "http_cache")
+        if (dir.exists()) {
+            dir.listFiles()?.forEach { child ->
+                if (child.name != "journal") {
+                    runCatching { child.deleteRecursively() }
+                }
+            }
+        }
+    }
     return before
+}
+
+fun cancelAllOkHttpTraffic() {
+    runCatching {
+        com.lagradost.cloudstream3.app.baseClient.dispatcher.cancelAll()
+        com.lagradost.cloudstream3.app.baseClient.connectionPool.evictAll()
+    }
+    runCatching {
+        @Suppress("OPT_IN_USAGE")
+        val insecure = com.lagradost.cloudstream3.insecureApp.baseClient
+        insecure.dispatcher.cancelAll()
+        insecure.connectionPool.evictAll()
+    }
 }
 
 // Backwards compatible constructor, mark as deprecated later
@@ -99,7 +130,7 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
     return builder.build()
 }
 
-private val DEFAULT_HEADERS = mapOf("user-agent" to USER_AGENT)
+private val DEFAULT_HEADERS = mapOf("User-Agent" to USER_AGENT)
 
 /**
  * Set headers > Set cookies > Default headers > Default Cookies
@@ -108,12 +139,23 @@ fun getHeaders(
     headers: Map<String, String>,
     cookie: Map<String, String>
 ): Headers {
-    val cookieMap =
-        if (cookie.isNotEmpty()) mapOf(
-            "Cookie" to cookie.entries.joinToString(" ") {
-                "${it.key}=${it.value};"
+    val merged = LinkedHashMap<String, Pair<String, String>>()
+    fun putAllNormalized(source: Map<String, String>) {
+        source.forEach { (k, v) ->
+            if (k.isNotBlank()) {
+                merged[k.lowercase()] = k to v
             }
-        ) else mapOf()
-    val tempHeaders = (DEFAULT_HEADERS + headers + cookieMap)
-    return tempHeaders.toHeaders()
+        }
+    }
+    putAllNormalized(DEFAULT_HEADERS)
+    putAllNormalized(headers)
+    if (cookie.isNotEmpty()) {
+        val cookieHeader = cookie.entries.joinToString("; ") { "${it.key}=${it.value}" }
+        merged["cookie"] = "Cookie" to cookieHeader
+    }
+    val builder = Headers.Builder()
+    merged.values.forEach { (k, v) ->
+        runCatching { builder.add(k, v) }
+    }
+    return builder.build()
 }

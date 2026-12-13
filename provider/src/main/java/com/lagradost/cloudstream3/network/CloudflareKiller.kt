@@ -84,9 +84,13 @@ class CloudflareKiller : Interceptor {
         if (jarCookie.isNullOrBlank()) return request
         val existing = request.header("Cookie")
         val merged = if (existing.isNullOrBlank()) jarCookie else "$jarCookie; $existing"
-        val builder = request.newBuilder().header("Cookie", merged)
+        val builder = request.newBuilder()
+            .removeHeader("cookie")
+            .header("Cookie", merged)
         if (jarCookie.contains("cf_clearance")) {
-            builder.header("User-Agent", CloudflareSession.effectiveUserAgent())
+            builder.removeHeader("user-agent")
+                .removeHeader("User-Agent")
+                .header("User-Agent", CloudflareSession.effectiveUserAgent())
         }
         return builder.build()
     }

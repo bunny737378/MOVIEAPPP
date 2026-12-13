@@ -103,3 +103,23 @@ data class PageLoadResult(
     val items: List<MediaCardItem>,
     val hasNext: Boolean
 )
+
+enum class CacheCategory {
+    HttpNetwork,
+    Images,
+    ProviderIcons,
+    RepositoryLists,
+    WebCookies,
+    All
+}
+
+data class CacheBreakdown(
+    val httpCacheBytes: Long = 0L,
+    val imageCacheBytes: Long = 0L,
+    val providerIconsBytes: Long = 0L,
+    val repoCatalogBytes: Long = 0L,
+    val webCookiesBytes: Long = 0L
+) {
+    val totalBytes: Long
+        get() = httpCacheBytes + imageCacheBytes + providerIconsBytes + repoCatalogBytes + webCookiesBytes
+}

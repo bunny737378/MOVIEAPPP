@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -176,10 +174,10 @@ private fun OutlineRangeButton(
         )
         Spacer(modifier = Modifier.width(4.dp))
         Icon(
-            imageVector = Icons.Filled.KeyboardArrowDown,
+            imageVector = AppIcons.ChevronDown,
             contentDescription = "Select episode range",
             tint = AppColors.TextSecondary,
-            modifier = Modifier.size(16.dp)
+            modifier = Modifier.size(15.dp)
         )
     }
 }
@@ -276,15 +274,15 @@ internal fun EpisodeNumberGridRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 3.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         rowEpisodes.forEach { ep ->
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(6.dp))
                     .background(AppColors.SurfaceCard)
                     .clickable { onEpisodeClick(ep) }
                     .testTag("meta_episode_box_${ep.number ?: 0}"),
@@ -293,7 +291,7 @@ internal fun EpisodeNumberGridRow(
                 Text(
                     text = "${ep.number ?: "?"}",
                     color = AppColors.TextPrimary,
-                    fontSize = 14.sp,
+                    fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
             }

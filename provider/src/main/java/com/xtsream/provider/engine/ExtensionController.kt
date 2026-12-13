@@ -10,8 +10,18 @@ import com.lagradost.cloudstream3.MainAPI
 import com.lagradost.cloudstream3.UnsafeSSL
 import com.lagradost.cloudstream3.app
 import com.lagradost.cloudstream3.insecureApp
+import android.os.Handler
+import android.os.Looper
+import androidx.fragment.app.FragmentActivity
+import com.lagradost.cloudstream3.network.CloudflareSession
+import com.lagradost.cloudstream3.network.cancelAllOkHttpTraffic
 import com.lagradost.cloudstream3.network.clearSharedHttpCache
+import com.lagradost.cloudstream3.network.getHttpCacheSizeBytes
 import com.lagradost.cloudstream3.network.initClient
+import com.xtsream.provider.data.CacheBreakdown
+import com.xtsream.provider.data.CacheCategory
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import com.lagradost.cloudstream3.plugins.BasePlugin
 import com.lagradost.cloudstream3.plugins.PLUGIN_VERSION_NOT_SET
 import com.lagradost.cloudstream3.plugins.Plugin
@@ -111,6 +121,7 @@ object ExtensionController {
     private const val TAG = "ExtensionController"
     private const val PREF_ACTIVE_API_KEY = "active_provider_api_key_v2"
     private const val PREF_ACTIVE_API_LEGACY = "active_provider_api_name"
+    private const val PREF_NO_SETTINGS_PATHS = "plugins_without_real_settings_v1"
     private const val DIRECT_REPO_KEY = "direct_cs3_extensions"
 
     private val initMutex = Mutex()
@@ -159,6 +170,9 @@ object ExtensionController {
     private val bgScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stremioAdapters = mutableMapOf<String, StremioMainApiAdapter>()
     private val preloadMutex = Mutex()
+    @Volatile
+    private var preloadJob: Job? = null
+    private val noSettingsPaths: MutableSet<String> = java.util.Collections.synchronizedSet(HashSet())
 
     fun providerKeyOf(api: MainAPI): String = "${api.sourcePlugin ?: "builtin"}::${api.name}"
 
@@ -168,15 +182,27 @@ object ExtensionController {
             return@withLock
         }
         _isBooting.value = true
+        val appCtx = context.applicationContext
+        CloudStreamApp.onAppVisibilityChanged = { isForeground ->
+            if (isForeground) {
+                onAppForegrounded(appCtx)
+            } else {
+                onAppBackgrounded(appCtx)
+            }
+        }
+        runCatching {
+            val savedNoSettings = CloudStreamApp.getKey<Array<String>>(PREF_NO_SETTINGS_PATHS)
+            if (savedNoSettings != null) noSettingsPaths.addAll(savedNoSettings)
+        }
         runCatching { AccountManager.initMainAPI() }
-        runCatching { StremioRepository.init(context.applicationContext) }
+        runCatching { StremioRepository.init(appCtx) }
         RepositoryManager.onRepositoriesChanged = {
             refreshRuntimeState()
         }
         withContext(Dispatchers.IO) {
             try {
-                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(context.applicationContext)
-                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(context.applicationContext, false)
+                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllOnlinePlugins(appCtx)
+                PluginManager.___DO_NOT_CALL_FROM_A_PLUGIN_loadAllLocalPlugins(appCtx, false)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 Log.e(TAG, "Error loading saved extensions", t)
@@ -185,6 +211,20 @@ object ExtensionController {
             isInitialized = true
         }
         _isBooting.value = false
+    }
+
+    fun onAppBackgrounded(context: Context) {
+        preloadJob?.cancel()
+        preloadJob = null
+        _isPreloadingRepos.value = false
+        _loadingRepos.value = emptySet()
+        bgScope.coroutineContext.cancelChildren()
+        cancelAllOkHttpTraffic()
+        CloudflareSession.onAppBackgrounded(context.applicationContext)
+    }
+
+    fun onAppForegrounded(context: Context) {
+        CloudflareSession.onAppForegrounded(context.applicationContext)
     }
 
     @OptIn(UnsafeSSL::class)
@@ -347,13 +387,14 @@ object ExtensionController {
             }
 
             val loadedPlugin = PluginManager.plugins[pData.filePath] as? Plugin
+            val pluginHasSettings = loadedPlugin?.openSettings != null && pData.filePath !in noSettingsPaths
             InstalledExtensionInfo(
                 pluginData = pData,
                 sourceLabel = sourceLabel,
                 providedEntries = provided,
                 iconUrl = resolvedIcon,
                 cachedIconPath = cachedFile?.absolutePath,
-                hasSettings = loadedPlugin?.openSettings != null
+                hasSettings = pluginHasSettings
             )
         }
         _installedPlugins.value = installedList
@@ -1061,12 +1102,15 @@ object ExtensionController {
     }
 
     suspend fun preloadAllRepositories(force: Boolean = false) = withContext(Dispatchers.IO) {
+        if (!CloudflareSession.isAppForeground) return@withContext
         if (!preloadMutex.tryLock()) return@withContext
+        preloadJob = coroutineContext[Job]
         _isPreloadingRepos.value = true
         try {
             val repos = _repositories.value.ifEmpty { RepositoryManager.getRepositories().toList() }
             val toLoad = if (force) repos else repos.filter { !_repoPlugins.value.containsKey(it.url) }
-            for (chunk in toLoad.chunked(5)) {
+            for (chunk in toLoad.chunked(4)) {
+                if (!CloudflareSession.isAppForeground) break
                 coroutineScope {
                     chunk.map { repo ->
                         async(Dispatchers.IO) {
@@ -1075,13 +1119,20 @@ object ExtensionController {
                     }.awaitAll()
                 }
             }
-            if (toLoad.isNotEmpty()) {
+            if (toLoad.isNotEmpty() && CloudflareSession.isAppForeground) {
                 refreshRuntimeState()
             }
         } finally {
+            preloadJob = null
             _isPreloadingRepos.value = false
             preloadMutex.unlock()
         }
+    }
+
+    fun cancelRepoPreload() {
+        preloadJob?.cancel()
+        preloadJob = null
+        _isPreloadingRepos.value = false
     }
 
     suspend fun addStremioAddon(context: Context, rawUrl: String): Result<StremioAddonRecord> {
@@ -1116,12 +1167,46 @@ object ExtensionController {
             ?: return Result.failure(IllegalStateException("Extension is not loaded"))
         val opener = plugin.openSettings
             ?: return Result.failure(IllegalStateException("This extension has no settings"))
-        val hostCtx = CommonActivity.activity?.takeIf { !it.isFinishing && !it.isDestroyed } ?: context
+        val hostActivity = CommonActivity.activity?.takeIf { !it.isFinishing && !it.isDestroyed }
+        val hostCtx = hostActivity ?: context
+        val fragCountBefore = (hostActivity as? FragmentActivity)?.supportFragmentManager?.fragments?.size ?: 0
+        val hadFocusBefore = hostActivity?.window?.decorView?.hasWindowFocus() ?: false
+
         pluginSettingsAllowedUntilMs = System.currentTimeMillis() + 6_000L
-        return runCatching {
+        val result = runCatching {
             opener.invoke(hostCtx)
-        }.onFailure { err ->
-            Log.e(TAG, "Plugin openSettings failed for $filePath", err)
+        }
+        if (result.isFailure) {
+            Log.e(TAG, "Plugin openSettings failed for $filePath", result.exceptionOrNull())
+            markPluginHasNoSettings(filePath)
+            return result
+        }
+
+        if (hostActivity != null) {
+            Handler(Looper.getMainLooper()).postDelayed({
+                runCatching {
+                    if (hostActivity.isFinishing || hostActivity.isDestroyed) return@runCatching
+                    val fragCountAfter = (hostActivity as? FragmentActivity)?.supportFragmentManager?.fragments?.size ?: 0
+                    val hasFocusAfter = hostActivity.window?.decorView?.hasWindowFocus() ?: false
+                    val openedUi = fragCountAfter > fragCountBefore || (hadFocusBefore && !hasFocusAfter)
+                    if (!openedUi) {
+                        markPluginHasNoSettings(filePath)
+                        CommonActivity.showToast("This extension has no configurable settings")
+                    }
+                }
+            }, 350L)
+        }
+        return Result.success(Unit)
+    }
+
+    private fun markPluginHasNoSettings(filePath: String) {
+        if (noSettingsPaths.add(filePath)) {
+            runCatching { CloudStreamApp.setKey(PREF_NO_SETTINGS_PATHS, noSettingsPaths.toTypedArray()) }
+        }
+        _installedPlugins.update { list ->
+            list.map { item ->
+                if (item.pluginData.filePath == filePath) item.copy(hasSettings = false) else item
+            }
         }
     }
 
@@ -1130,12 +1215,55 @@ object ExtensionController {
         refreshRuntimeState()
     }
 
-    fun clearHttpCache(context: Context): Long {
-        val evicted = clearSharedHttpCache()
-        if (evicted > 0L) return evicted
-        val httpCacheDir = File(context.cacheDir, "http_cache")
-        return if (httpCacheDir.exists()) {
-            httpCacheDir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
-        } else 0L
+    fun getCacheBreakdown(context: Context): CacheBreakdown {
+        val appCtx = context.applicationContext
+        val httpBytes = getHttpCacheSizeBytes(appCtx)
+        val imageBytes = CloudStreamApp.getImageCacheSizeBytes(appCtx)
+        val iconsBytes = PluginIconCache.getCacheSizeBytes(appCtx)
+        val repoCatalogBytes = _repoPlugins.value.values.sumOf { list ->
+            list.sumOf { p ->
+                (p.name.length + p.internalName.length + p.url.length + (p.description?.length ?: 0) + 120).toLong()
+            }
+        }
+        val webBytes = CloudflareSession.getWebCacheSizeBytes(appCtx)
+        return CacheBreakdown(
+            httpCacheBytes = httpBytes,
+            imageCacheBytes = imageBytes,
+            providerIconsBytes = iconsBytes,
+            repoCatalogBytes = repoCatalogBytes,
+            webCookiesBytes = webBytes
+        )
     }
+
+    fun clearCacheCategory(context: Context, category: CacheCategory): Long {
+        val appCtx = context.applicationContext
+        return when (category) {
+            CacheCategory.HttpNetwork -> clearSharedHttpCache(appCtx)
+            CacheCategory.Images -> CloudStreamApp.clearImageCache(appCtx)
+            CacheCategory.ProviderIcons -> {
+                val cleared = PluginIconCache.clearCache(appCtx)
+                refreshRuntimeState()
+                cleared
+            }
+            CacheCategory.RepositoryLists -> {
+                val before = getCacheBreakdown(appCtx).repoCatalogBytes
+                cancelRepoPreload()
+                _repoPlugins.value = emptyMap()
+                before
+            }
+            CacheCategory.WebCookies -> CloudflareSession.clearWebCookiesAndCache(appCtx)
+            CacheCategory.All -> {
+                cancelAllOkHttpTraffic()
+                val total = clearCacheCategory(appCtx, CacheCategory.HttpNetwork) +
+                    clearCacheCategory(appCtx, CacheCategory.Images) +
+                    clearCacheCategory(appCtx, CacheCategory.ProviderIcons) +
+                    clearCacheCategory(appCtx, CacheCategory.RepositoryLists) +
+                    clearCacheCategory(appCtx, CacheCategory.WebCookies)
+                total
+            }
+        }
+    }
+
+    fun clearHttpCache(context: Context): Long =
+        clearCacheCategory(context, CacheCategory.HttpNetwork)
 }

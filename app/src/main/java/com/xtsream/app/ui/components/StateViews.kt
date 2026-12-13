@@ -3,8 +3,6 @@ package com.xtsream.app.ui.components
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -161,7 +159,7 @@ fun ErrorStateView(
                 border = BorderStroke(1.dp, AppColors.BorderStrong),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Icon(Icons.Filled.Refresh, null, tint = AppColors.TextPrimary, modifier = Modifier.size(16.dp))
+                Icon(AppIcons.Refresh, null, tint = AppColors.TextPrimary, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Retry", color = AppColors.TextPrimary, fontWeight = FontWeight.SemiBold)
             }
