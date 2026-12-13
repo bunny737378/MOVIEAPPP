@@ -1,7 +1,5 @@
 package com.xtsream.app.ui.screens.meta
 
-import android.graphics.Bitmap
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -16,17 +14,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -35,29 +29,36 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.palette.graphics.Palette
-import coil3.SingletonImageLoader
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
-import coil3.request.allowHardware
-import coil3.toBitmap
+import com.xtsream.app.data.BlurSettingsStore
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.ErrorStateView
+import com.xtsream.app.ui.components.GlassBackdropBox
+import com.xtsream.app.ui.components.GlassBlurState
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.PosterCard
+import com.xtsream.app.ui.components.glassBlurSource
+import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.MetaViewModel
 import com.xtsream.app.viewmodel.StreamSheetState
+import com.xtsream.player.engine.XtreamPlayerEngine
+import com.xtsream.player.model.PlaybackSource
+import com.xtsream.player.model.PlayerEpisodeEntry
+import com.xtsream.player.model.PlayerServerEntry
+import com.xtsream.player.model.PlayerSubtitleSource
+import com.xtsream.player.ui.XtreamVideoPlayer
+import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.MetaEpisodeItem
 import com.xtsream.provider.data.MetaUiData
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import com.xtsream.provider.data.StreamServerItem
 
 internal enum class EpisodeLayoutMode { Detailed, Grid }
 
@@ -147,7 +148,10 @@ fun MetaScreen(
                     fallbackItem = item,
                     isSaved = isSaved,
                     streamState = streamState,
-                    onBack = onBack,
+                    onBack = {
+                        vm.dismissPlayer()
+                        onBack()
+                    },
                     onToggleWatchlist = {
                         val saveItem = MediaCardItem(
                             title = meta.title,
@@ -169,6 +173,8 @@ fun MetaScreen(
                     },
                     onEpisodeClick = { ep -> vm.openStreamsForEpisode(meta, ep) },
                     onMovieServersClick = { vm.openStreamsForMovie(meta) },
+                    onSelectServer = { srv -> vm.selectServer(srv) },
+                    onSelectServerId = { srvId -> vm.selectServerById(srvId) },
                     onMinimizeStreams = { vm.minimizeStreams() },
                     onExpandStreams = { vm.expandStreams() },
                     onRetryStreams = { vm.retryStreams() },
@@ -189,62 +195,115 @@ private fun MetaLoadedContent(
     onToggleWatchlist: () -> Unit,
     onEpisodeClick: (MetaEpisodeItem) -> Unit,
     onMovieServersClick: () -> Unit,
+    onSelectServer: (StreamServerItem) -> Unit,
+    onSelectServerId: (String) -> Unit,
     onMinimizeStreams: () -> Unit,
     onExpandStreams: () -> Unit,
     onRetryStreams: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
     val listState = rememberLazyListState()
+    val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
+    val metaGlassState = rememberGlassBlurState()
+    val playerGlassState = rememberGlassBlurState()
+
+    val playerEngine = remember {
+        XtreamPlayerEngine(context, ProviderController.playbackOkHttpClient())
+    }
+
+    DisposableEffect(playerEngine) {
+        onDispose { playerEngine.release() }
+    }
+
+    DisposableEffect(lifecycleOwner, playerEngine) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                playerEngine.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
 
     var activePanel by remember(meta.url) { mutableStateOf(ActiveMetaPanel.None) }
     var selectedSeasonIndex by remember(meta.url) { mutableIntStateOf(0) }
     var selectedRangeIndex by remember(meta.url, selectedSeasonIndex) { mutableIntStateOf(0) }
     var episodeLayout by remember { mutableStateOf(EpisodeLayoutMode.Detailed) }
+    var isPlayerFullscreen by remember(meta.url) { mutableStateOf(false) }
 
-    val heroImg = meta.backgroundUrl ?: meta.posterUrl ?: fallbackItem.posterUrl
-    var paletteBgColor by remember(meta.url) { mutableStateOf(AppColors.Surface) }
-    var paletteAccentColor by remember(meta.url) { mutableStateOf(AppColors.Primary) }
-
-    LaunchedEffect(heroImg) {
-        if (heroImg.isNullOrBlank()) return@LaunchedEffect
-        val extracted = withContext(Dispatchers.IO) {
-            runCatching {
-                val reqBuilder = ImageRequest.Builder(context)
-                    .data(heroImg)
-                    .size(192, 108)
-                    .allowHardware(false)
-                if (meta.posterHeaders.isNotEmpty()) {
-                    val nh = NetworkHeaders.Builder().apply {
-                        meta.posterHeaders.forEach { (k, v) ->
-                            if (k.isNotBlank() && v.isNotBlank()) set(k, v)
-                        }
-                    }.build()
-                    reqBuilder.httpHeaders(nh)
-                }
-                val res = SingletonImageLoader.get(context).execute(reqBuilder.build())
-                val rawBmp = res.image?.toBitmap() ?: return@runCatching null
-                val softBmp = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && rawBmp.config == Bitmap.Config.HARDWARE) {
-                    rawBmp.copy(Bitmap.Config.ARGB_8888, false) ?: rawBmp
-                } else rawBmp
-                withContext(Dispatchers.Default) {
-                    val palette = Palette.from(softBmp).maximumColorCount(12).generate()
-                    val picked = palette.darkVibrantSwatch
-                        ?: palette.darkMutedSwatch
-                        ?: palette.dominantSwatch
-                        ?: palette.mutedSwatch
-                    val base = picked?.let { Color(it.rgb) } ?: AppColors.Surface
-                    val darkBg = lerp(AppColors.Background, base, 0.56f)
-                    val accent = (palette.vibrantSwatch ?: palette.lightVibrantSwatch)?.let { Color(it.rgb) }
-                        ?: AppColors.Primary
-                    darkBg to accent
-                }
-            }.getOrNull()
+    val isPlayerActive = streamState.activeKey != null
+    LaunchedEffect(isPlayerActive) {
+        if (!isPlayerActive) {
+            isPlayerFullscreen = false
+            playerEngine.clear()
         }
-        if (extracted != null) {
-            paletteBgColor = extracted.first
-            paletteAccentColor = extracted.second
+    }
+
+    // Sync selected stream server to pre-buffer without auto-play
+    val selectedServer = streamState.selectedServer
+    LaunchedEffect(streamState.activeKey, selectedServer?.id) {
+        if (streamState.activeKey == null) {
+            playerEngine.clear()
+        } else if (selectedServer != null) {
+            val mergedSubs = (selectedServer.subtitles + streamState.subtitles)
+                .filter { it.url.isNotBlank() }
+                .distinctBy { it.url.trim() }
+                .map { sub ->
+                    PlayerSubtitleSource(
+                        id = sub.id,
+                        label = sub.label,
+                        language = sub.language,
+                        url = sub.url,
+                        mimeType = sub.mimeType,
+                        headers = sub.headers
+                    )
+                }
+
+            val epLabel = if (streamState.barLabel != "Movie") {
+                "${streamState.barLabel} • ${streamState.subtitle}"
+            } else {
+                selectedServer.name
+            }
+
+            playerEngine.loadAndPrebuffer(
+                PlaybackSource(
+                    id = "${streamState.activeKey}::${selectedServer.id}",
+                    title = meta.title,
+                    episodeLabel = epLabel,
+                    streamUrl = selectedServer.url,
+                    headers = selectedServer.headers,
+                    mimeType = selectedServer.mimeType,
+                    qualityLabel = selectedServer.qualityLabel,
+                    audioTag = selectedServer.audioTag,
+                    typeBadge = selectedServer.typeBadge,
+                    externalSubtitles = mergedSubs
+                )
+            )
+        }
+    }
+
+    // Live propagate subtitles discovered slightly after the first server started pre-buffering
+    LaunchedEffect(streamState.subtitles, selectedServer?.id) {
+        if (streamState.activeKey != null && selectedServer != null && streamState.subtitles.isNotEmpty()) {
+            val mapped = (selectedServer.subtitles + streamState.subtitles)
+                .filter { it.url.isNotBlank() }
+                .distinctBy { it.url.trim() }
+                .map { sub ->
+                    PlayerSubtitleSource(
+                        id = sub.id,
+                        label = sub.label,
+                        language = sub.language,
+                        url = sub.url,
+                        mimeType = sub.mimeType,
+                        headers = sub.headers
+                    )
+                }
+            playerEngine.updateExternalSubtitles(mapped)
         }
     }
 
@@ -264,6 +323,37 @@ private fun MetaLoadedContent(
 
     val showMinimizedBox = streamState.isMinimized && !streamState.isExpanded
 
+    val playerEpisodes = remember(baseSeasonEpisodes, streamState.activeEpisodeData, meta.backgroundUrl, meta.posterUrl) {
+        val fallbackThumb = meta.backgroundUrl ?: meta.posterUrl
+        baseSeasonEpisodes.mapIndexed { idx, ep ->
+            PlayerEpisodeEntry(
+                key = "${idx}_${ep.season}_${ep.number}_${ep.data}",
+                number = ep.number,
+                season = ep.season,
+                title = ep.title,
+                subtitle = ep.runTime?.takeIf { it > 0 }?.let { "${it}m" },
+                thumbnailUrl = ep.posterUrl ?: fallbackThumb,
+                thumbnailHeaders = meta.posterHeaders,
+                isPlaying = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData
+            )
+        }
+    }
+
+    val playerServers = remember(streamState.servers, selectedServer?.id) {
+        streamState.servers.map { srv ->
+            PlayerServerEntry(
+                id = srv.id,
+                name = srv.name,
+                qualityLabel = srv.qualityLabel,
+                typeBadge = srv.typeBadge,
+                audioTag = srv.audioTag,
+                subtitleCount = srv.subtitleCount,
+                extraInfo = srv.extraInfo,
+                isSelected = selectedServer?.id == srv.id
+            )
+        }
+    }
+
     val detailRows = remember(meta) {
         buildList {
             meta.durationMinutes?.takeIf { it > 0 }?.let { add("Runtime" to "$it min") }
@@ -282,6 +372,46 @@ private fun MetaLoadedContent(
         }
     }
 
+    // Preserves the exact PlayerView/TextureView instance seamlessly across Portrait <-> Fullscreen Landscape transitions
+    val currentFullscreenState by rememberUpdatedState(isPlayerFullscreen)
+    val currentEpisodesState by rememberUpdatedState(playerEpisodes)
+    val currentServersState by rememberUpdatedState(playerServers)
+    val currentBaseSeasonEpsState by rememberUpdatedState(baseSeasonEpisodes)
+    val currentBlurRadius by rememberUpdatedState(blurRadius)
+
+    val sharedVideoPlayer = remember(playerEngine, playerGlassState) {
+        movableContentOf {
+            XtreamVideoPlayer(
+                engine = playerEngine,
+                isFullscreen = currentFullscreenState,
+                episodes = currentEpisodesState,
+                servers = currentServersState,
+                glassContainer = { mod, shape, content ->
+                    GlassBackdropBox(
+                        glassState = playerGlassState,
+                        blurRadiusDp = currentBlurRadius,
+                        shape = shape,
+                        tintColor = AppColors.NavBarBg.copy(alpha = 0.68f),
+                        borderColor = Color.White.copy(alpha = 0.22f),
+                        modifier = mod,
+                        content = content
+                    )
+                },
+                surfaceModifier = Modifier.glassBlurSource(playerGlassState),
+                onFullscreenChange = { isPlayerFullscreen = it },
+                onPortraitBack = onBack,
+                onSelectEpisode = { entry ->
+                    val targetEp = currentBaseSeasonEpsState.firstOrNull { it.number == entry.number && it.season == entry.season }
+                        ?: currentBaseSeasonEpsState.firstOrNull { it.title == entry.title }
+                    if (targetEp != null) {
+                        onEpisodeClick(targetEp)
+                    }
+                },
+                onSelectServer = onSelectServerId
+            )
+        }
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val bannerHeight: Dp = statusBarTop + (maxWidth * 9f / 16f)
@@ -295,21 +425,31 @@ private fun MetaLoadedContent(
             }
         }
 
-        // Scrollable Meta feed (NO glassBlurSource in Meta)
+        // Scrollable Meta feed captured by sibling metaGlassState for MetaStickyTopBar blur
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
+                .glassBlurSource(metaGlassState)
                 .navigationBarsPadding(),
             contentPadding = PaddingValues(bottom = if (showMinimizedBox) 96.dp else 36.dp)
         ) {
             item(key = "hero_backdrop") {
-                MetaTopBanner(
-                    meta = meta,
-                    fallbackPoster = fallbackItem.posterUrl,
-                    bannerHeight = bannerHeight,
-                    onBack = onBack
-                )
+                if (isPlayerActive) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(bannerHeight)
+                            .background(Color.Black)
+                    )
+                } else {
+                    MetaTopBanner(
+                        meta = meta,
+                        fallbackPoster = fallbackItem.posterUrl,
+                        bannerHeight = bannerHeight,
+                        onBack = onBack
+                    )
+                }
             }
 
             item(key = "title_and_actions") {
@@ -368,6 +508,7 @@ private fun MetaLoadedContent(
                                 episode = ep,
                                 fallbackPoster = meta.backgroundUrl ?: meta.posterUrl,
                                 headers = meta.posterHeaders,
+                                isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
                                 onClick = {
                                     activePanel = ActiveMetaPanel.None
                                     onEpisodeClick(ep)
@@ -381,6 +522,7 @@ private fun MetaLoadedContent(
                         items(gridRows.size, key = { "ep_grid_$it" }) { rowIdx ->
                             EpisodeNumberGridRow(
                                 rowEpisodes = gridRows[rowIdx],
+                                activeEpisodeData = streamState.activeEpisodeData,
                                 onEpisodeClick = { ep ->
                                     activePanel = ActiveMetaPanel.None
                                     onEpisodeClick(ep)
@@ -423,22 +565,47 @@ private fun MetaLoadedContent(
             }
         }
 
-        // Dynamic Palette Sticky Top Bar: fades in immediately as user starts scrolling down the banner
-        if (stickyRevealProgress > 0.04f && activePanel == ActiveMetaPanel.None && !streamState.isExpanded) {
+        // Frosted Glass Sticky Top Bar (shown only when inline 16:9 video player isn't pinned at top)
+        if (!isPlayerActive && stickyRevealProgress > 0.04f && activePanel == ActiveMetaPanel.None) {
             MetaStickyTopBar(
                 title = meta.title,
                 isSaved = isSaved,
                 revealProgress = stickyRevealProgress,
-                barBgColor = paletteBgColor,
-                accentColor = paletteAccentColor,
+                glassState = metaGlassState,
+                blurRadiusDp = blurRadius,
                 onBack = onBack,
                 onToggleWatchlist = onToggleWatchlist,
                 modifier = Modifier.align(Alignment.TopCenter)
             )
         }
 
+        // Pinned Top 16:9 Embedded Video Player (stays locked to top above the Servers sheet)
+        if (isPlayerActive && !isPlayerFullscreen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(bannerHeight)
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black)
+                    .testTag("meta_embedded_16_9_player")
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                ) {
+                    sharedVideoPlayer()
+                }
+            }
+        }
+
         AnimatedVisibility(
-            visible = showMinimizedBox,
+            visible = showMinimizedBox && !isPlayerFullscreen,
             enter = slideInVertically(initialOffsetY = { it }, animationSpec = tween(200)) + fadeIn(tween(160)),
             exit = slideOutVertically(targetOffsetY = { it }, animationSpec = tween(180)) + fadeOut(tween(140)),
             modifier = Modifier
@@ -456,7 +623,7 @@ private fun MetaLoadedContent(
         }
 
         HardDockedPanel(
-            visible = activePanel == ActiveMetaPanel.Description,
+            visible = activePanel == ActiveMetaPanel.Description && !isPlayerFullscreen,
             title = "Description",
             panelHeight = panelHeight,
             showScrim = false,
@@ -469,7 +636,7 @@ private fun MetaLoadedContent(
         }
 
         HardDockedPanel(
-            visible = activePanel == ActiveMetaPanel.Range,
+            visible = activePanel == ActiveMetaPanel.Range && !isPlayerFullscreen,
             title = "Episode Range",
             panelHeight = panelHeight,
             showScrim = true,
@@ -488,7 +655,7 @@ private fun MetaLoadedContent(
         }
 
         HardDockedPanel(
-            visible = streamState.isExpanded,
+            visible = streamState.isExpanded && !isPlayerFullscreen,
             title = streamState.barLabel.ifBlank { "Servers" },
             panelHeight = panelHeight,
             showScrim = false,
@@ -519,8 +686,25 @@ private fun MetaLoadedContent(
         ) {
             StreamServersPanelBody(
                 streamState = streamState,
+                onSelectServer = onSelectServer,
                 onRetry = onRetryStreams
             )
+        }
+
+        // Fullscreen Landscape Player Overlay
+        if (isPlayerActive && isPlayerFullscreen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .testTag("meta_fullscreen_player_container")
+            ) {
+                sharedVideoPlayer()
+            }
         }
     }
 }
@@ -530,86 +714,72 @@ private fun MetaStickyTopBar(
     title: String,
     isSaved: Boolean,
     revealProgress: Float,
-    barBgColor: Color,
-    accentColor: Color,
+    glassState: GlassBlurState,
+    blurRadiusDp: Float,
     onBack: () -> Unit,
     onToggleWatchlist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val barBrush = remember(barBgColor) {
-        Brush.verticalGradient(
-            colors = listOf(
-                barBgColor.copy(alpha = 0.98f),
-                lerp(barBgColor, AppColors.Background, 0.35f).copy(alpha = 0.96f)
-            )
-        )
-    }
-
-    Column(
+    GlassBackdropBox(
+        glassState = glassState,
+        blurRadiusDp = blurRadiusDp,
+        tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
         modifier = modifier
             .fillMaxWidth()
             .graphicsLayer {
                 alpha = ((revealProgress - 0.04f) / 0.60f).coerceIn(0f, 1f)
             }
-            .background(barBrush)
-            .testTag("meta_sticky_palette_top_bar")
+            .testTag("meta_sticky_glass_top_bar")
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .statusBarsPadding()
-                .height(52.dp)
-                .padding(horizontal = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.testTag("meta_sticky_back_button")
-            ) {
-                Icon(
-                    imageVector = AppIcons.ChevronBack,
-                    contentDescription = "Back",
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp)
-                )
-            }
-
-            // Netflix-style vertical accent bar beside title
-            Box(
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
                 modifier = Modifier
-                    .width(3.dp)
-                    .height(18.dp)
-                    .clip(RoundedCornerShape(50))
-                    .background(accentColor)
-            )
-
-            Spacer(modifier = Modifier.width(8.dp))
-
-            Text(
-                text = title,
-                color = Color.White,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-
-            IconButton(
-                onClick = onToggleWatchlist,
-                modifier = Modifier.testTag("meta_sticky_save_button")
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .height(52.dp)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
-                    contentDescription = "Save to Library",
-                    tint = Color.White,
-                    modifier = Modifier.size(21.dp)
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("meta_sticky_back_button")
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ChevronBack,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Spacer(modifier = Modifier.width(6.dp))
+
+                Text(
+                    text = title,
+                    color = Color.White,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
+
+                IconButton(
+                    onClick = onToggleWatchlist,
+                    modifier = Modifier.testTag("meta_sticky_save_button")
+                ) {
+                    Icon(
+                        imageVector = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
+                        contentDescription = "Save to Library",
+                        tint = Color.White,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
+            HorizontalDivider(
+                thickness = 0.6.dp,
+                color = Color.White.copy(alpha = 0.14f)
+            )
         }
-        HorizontalDivider(
-            thickness = 0.6.dp,
-            color = Color.White.copy(alpha = 0.14f)
-        )
     }
 }

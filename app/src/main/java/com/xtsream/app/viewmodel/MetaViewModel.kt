@@ -9,6 +9,7 @@ import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.MetaEpisodeItem
 import com.xtsream.provider.data.MetaUiData
 import com.xtsream.provider.data.StreamServerItem
+import com.xtsream.provider.data.SubtitleTrackItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -28,12 +29,15 @@ data class MetaUiState(
 
 data class StreamSheetState(
     val activeKey: String? = null,
+    val activeEpisodeData: String? = null,
     val barLabel: String = "",
     val subtitle: String = "",
     val isExpanded: Boolean = false,
     val isMinimized: Boolean = false,
     val isLoading: Boolean = false,
     val servers: List<StreamServerItem> = emptyList(),
+    val selectedServer: StreamServerItem? = null,
+    val subtitles: List<SubtitleTrackItem> = emptyList(),
     val subtitleCount: Int = 0,
     val errorMessage: String? = null
 )
@@ -56,6 +60,8 @@ class MetaViewModel : ViewModel() {
     private var lastRequestedItem: MediaCardItem? = null
     private var lastStreamTargetMeta: MetaUiData? = null
     private var lastStreamTargetEpisode: MetaEpisodeItem? = null
+    @Volatile
+    private var userPickedServer: Boolean = false
     private val requestCounter = AtomicLong(0L)
     private val streamRequestCounter = AtomicLong(0L)
 
@@ -130,6 +136,7 @@ class MetaViewModel : ViewModel() {
         val barLabel = formatEpisodeBarLabel(episode)
         startStreamFetch(
             key = epKey,
+            activeEpisodeData = episode.data,
             barLabel = barLabel,
             subtitle = episode.title,
             meta = meta,
@@ -149,11 +156,22 @@ class MetaViewModel : ViewModel() {
         lastStreamTargetEpisode = null
         startStreamFetch(
             key = movieKey,
+            activeEpisodeData = null,
             barLabel = "Movie",
             subtitle = meta.title,
             meta = meta,
             episode = null
         )
+    }
+
+    fun selectServer(server: StreamServerItem) {
+        userPickedServer = true
+        _streamState.update { it.copy(selectedServer = server) }
+    }
+
+    fun selectServerById(serverId: String) {
+        val found = _streamState.value.servers.firstOrNull { it.id == serverId } ?: return
+        selectServer(found)
     }
 
     fun minimizeStreams() {
@@ -176,6 +194,13 @@ class MetaViewModel : ViewModel() {
         }
     }
 
+    fun dismissPlayer() {
+        streamRequestCounter.incrementAndGet()
+        streamJob?.cancel()
+        userPickedServer = false
+        _streamState.value = StreamSheetState()
+    }
+
     fun retryStreams() {
         val meta = lastStreamTargetMeta ?: return
         val ep = lastStreamTargetEpisode
@@ -188,6 +213,7 @@ class MetaViewModel : ViewModel() {
 
     private fun startStreamFetch(
         key: String,
+        activeEpisodeData: String?,
         barLabel: String,
         subtitle: String,
         meta: MetaUiData,
@@ -195,15 +221,19 @@ class MetaViewModel : ViewModel() {
     ) {
         val myStreamId = streamRequestCounter.incrementAndGet()
         streamJob?.cancel()
+        userPickedServer = false
 
         _streamState.value = StreamSheetState(
             activeKey = key,
+            activeEpisodeData = activeEpisodeData,
             barLabel = barLabel,
             subtitle = subtitle,
             isExpanded = true,
             isMinimized = false,
             isLoading = true,
             servers = emptyList(),
+            selectedServer = null,
+            subtitles = emptyList(),
             subtitleCount = 0,
             errorMessage = null
         )
@@ -216,8 +246,8 @@ class MetaViewModel : ViewModel() {
                     onServerFound = { server ->
                         appendServerLive(myStreamId, server)
                     },
-                    onSubtitleCountUpdated = { count ->
-                        updateSubtitleCountLive(myStreamId, count)
+                    onSubtitlesUpdated = { subs ->
+                        updateSubtitlesLive(myStreamId, subs)
                     }
                 )
 
@@ -258,12 +288,27 @@ class MetaViewModel : ViewModel() {
             if (exists) {
                 current
             } else {
-                val effectiveSubCount = maxOf(current.subtitleCount, incoming.subtitleCount)
-                val updatedServer = incoming.copy(subtitleCount = effectiveSubCount)
+                val mergedSubs = (current.subtitles + incoming.subtitles).distinctBy { it.url.trim() }
+                val effectiveSubCount = maxOf(current.subtitleCount, incoming.subtitleCount, mergedSubs.size)
+                val updatedServer = incoming.copy(
+                    subtitleCount = effectiveSubCount,
+                    subtitles = mergedSubs
+                )
                 val sortedServers = (current.servers + updatedServer)
                     .sortedByDescending { qualityRank(it.qualityLabel) }
+
+                val currentSelected = current.selectedServer
+                val nextSelected = when {
+                    userPickedServer && currentSelected != null -> currentSelected
+                    currentSelected == null -> updatedServer
+                    !isDirectPlayable(currentSelected) && isDirectPlayable(updatedServer) -> updatedServer
+                    else -> currentSelected
+                }
+
                 current.copy(
                     servers = sortedServers,
+                    selectedServer = nextSelected,
+                    subtitles = mergedSubs,
                     subtitleCount = effectiveSubCount,
                     errorMessage = null
                 )
@@ -271,17 +316,34 @@ class MetaViewModel : ViewModel() {
         }
     }
 
-    private fun updateSubtitleCountLive(myStreamId: Long, newCount: Int) {
-        if (streamRequestCounter.get() != myStreamId || newCount <= 0) return
+    private fun updateSubtitlesLive(myStreamId: Long, newSubs: List<SubtitleTrackItem>) {
+        if (streamRequestCounter.get() != myStreamId || newSubs.isEmpty()) return
         _streamState.update { current ->
-            val targetCount = maxOf(current.subtitleCount, newCount)
+            val merged = (current.subtitles + newSubs).distinctBy { it.url.trim() }
+            val targetCount = maxOf(current.subtitleCount, merged.size)
             current.copy(
+                subtitles = merged,
                 subtitleCount = targetCount,
+                selectedServer = current.selectedServer?.copy(
+                    subtitleCount = maxOf(current.selectedServer.subtitleCount, targetCount),
+                    subtitles = merged
+                ),
                 servers = current.servers.map { srv ->
-                    srv.copy(subtitleCount = maxOf(srv.subtitleCount, targetCount))
+                    srv.copy(
+                        subtitleCount = maxOf(srv.subtitleCount, targetCount),
+                        subtitles = merged
+                    )
                 }
             )
         }
+    }
+
+    private fun isDirectPlayable(server: StreamServerItem): Boolean {
+        val url = server.url.trim()
+        if (url.startsWith("magnet:", ignoreCase = true)) return false
+        if (server.typeBadge.equals("TORRENT", ignoreCase = true)) return false
+        if (server.typeBadge.equals("WEB", ignoreCase = true)) return false
+        return url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
     }
 
     private fun qualityRank(qualityLabel: String): Int {

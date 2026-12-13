@@ -121,6 +121,15 @@ data class MetaUiData(
     val defaultDubKey: String
 )
 
+data class SubtitleTrackItem(
+    val id: String,
+    val label: String,
+    val language: String,
+    val url: String,
+    val mimeType: String? = null,
+    val headers: Map<String, String> = emptyMap()
+)
+
 data class StreamServerItem(
     val id: String,
     val name: String,
@@ -130,7 +139,10 @@ data class StreamServerItem(
     val audioTag: String? = null,
     val typeBadge: String = "STREAM",
     val extraInfo: String? = null,
-    val subtitleCount: Int = 0
+    val subtitleCount: Int = 0,
+    val headers: Map<String, String> = emptyMap(),
+    val mimeType: String? = null,
+    val subtitles: List<SubtitleTrackItem> = emptyList()
 )
 
 fun SearchResponse.toMediaCardItem(

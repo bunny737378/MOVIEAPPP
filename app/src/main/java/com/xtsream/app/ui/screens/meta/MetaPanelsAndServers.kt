@@ -553,6 +553,7 @@ internal fun MinimizedStreamFloatingBox(
 @Composable
 internal fun StreamServersPanelBody(
     streamState: StreamSheetState,
+    onSelectServer: (StreamServerItem) -> Unit,
     onRetry: () -> Unit
 ) {
     var selectedQuality by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
@@ -675,9 +676,12 @@ internal fun StreamServersPanelBody(
                         items = filteredServers,
                         key = { idx, srv -> "srv_${idx}_${srv.id}" }
                     ) { idx, server ->
+                        val isSelected = streamState.selectedServer?.id == server.id
                         StreamServerRow(
                             server = server,
-                            index = idx
+                            index = idx,
+                            isSelected = isSelected,
+                            onClick = { onSelectServer(server) }
                         )
                         if (idx < filteredServers.lastIndex) {
                             HorizontalDivider(
@@ -791,24 +795,49 @@ private fun ServerFilterDropdownPill(
 @Composable
 private fun StreamServerRow(
     server: StreamServerItem,
-    index: Int
+    index: Int,
+    isSelected: Boolean,
+    onClick: () -> Unit
 ) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { /* Playback wiring kept display-only */ }
+            .background(if (isSelected) AppColors.Accent.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable { onClick() }
             .padding(horizontal = 18.dp, vertical = 9.dp)
             .testTag("meta_server_row_$index"),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        AutoFitSingleLineText(
-            text = server.name,
-            color = AppColors.TextPrimary,
-            maxFontSizeSp = 13f,
-            minFontSizeSp = 9f,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.fillMaxWidth()
-        )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            AutoFitSingleLineText(
+                text = server.name,
+                color = if (isSelected) Color.White else AppColors.TextPrimary,
+                maxFontSizeSp = 13f,
+                minFontSizeSp = 9f,
+                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            if (isSelected) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(AppColors.Accent)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "ACTIVE",
+                        color = Color.White,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),

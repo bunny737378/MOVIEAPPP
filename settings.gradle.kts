@@ -18,3 +18,4 @@ dependencyResolutionManagement {
 rootProject.name = "MOVIEAPPP"
 include(":app")
 include(":provider")
+include(":player")

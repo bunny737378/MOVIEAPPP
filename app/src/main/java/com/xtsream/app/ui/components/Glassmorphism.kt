@@ -41,6 +41,7 @@ class GlassBlurState(
 ) {
     var sourceCoordinates: LayoutCoordinates? by mutableStateOf(null)
     var sourceSize: IntSize by mutableStateOf(IntSize.Zero)
+    internal var isRecording: Boolean = false
 }
 
 @Composable
@@ -64,8 +65,13 @@ fun Modifier.glassBlurSource(state: GlassBlurState): Modifier =
             state.sourceSize = coords.size
         }
         .drawWithContent {
-            state.sourceLayer.record {
-                this@drawWithContent.drawContent()
+            state.isRecording = true
+            try {
+                state.sourceLayer.record {
+                    this@drawWithContent.drawContent()
+                }
+            } finally {
+                state.isRecording = false
             }
             drawLayer(state.sourceLayer)
         }
@@ -74,8 +80,8 @@ fun Modifier.glassBlurSource(state: GlassBlurState): Modifier =
  * Real-time Glassmorphism (Frosted Backdrop Blur) surface:
  * - Samples the exact region behind itself from [glassState.sourceLayer]
  * - Applies GPU RenderEffect [Modifier.blur] (API 31+) with [BlurredEdgeTreatment.Rectangle]
- * - Adds a refined frosted tint and hairline specular edge
- * - Gracefully degrades on Android < 12 (API < 31) with rich translucent backdrop tint
+ * - Uses clean dark frosted tint with zero white haze overlay
+ * - Gracefully degrades on Android < 12 (API < 31) with translucent backdrop tint
  */
 @Composable
 fun GlassBackdropBox(
@@ -84,13 +90,12 @@ fun GlassBackdropBox(
     modifier: Modifier = Modifier,
     shape: Shape = RectangleShape,
     tintColor: Color = AppColors.NavBarBg.copy(alpha = 0.62f),
-    topSpecularColor: Color = Color.White.copy(alpha = 0.14f),
     borderColor: Color? = null,
     borderWidth: Dp = 0.6.dp,
     content: @Composable BoxScope.() -> Unit
 ) {
     var overlayCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
-    val safeBlur = blurRadiusDp.coerceIn(0f, 35f)
+    val safeBlur = blurRadiusDp.coerceIn(7f, 35f)
     val supportsGpuBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     val baseMod = modifier
@@ -104,12 +109,17 @@ fun GlassBackdropBox(
     }
 
     Box(modifier = styledMod) {
-        if (supportsGpuBlur && safeBlur > 0.5f && glassState.sourceSize != IntSize.Zero) {
+        if (supportsGpuBlur &&
+            !glassState.isRecording &&
+            glassState.sourceSize.width > 0 &&
+            glassState.sourceSize.height > 0
+        ) {
             Canvas(
                 modifier = Modifier
                     .matchParentSize()
                     .blur(safeBlur.dp, edgeTreatment = BlurredEdgeTreatment.Rectangle)
             ) {
+                if (glassState.isRecording) return@Canvas
                 val srcCoords = glassState.sourceCoordinates
                 val ovCoords = overlayCoords
                 if (srcCoords != null && ovCoords != null && srcCoords.isAttached && ovCoords.isAttached) {
@@ -126,22 +136,13 @@ fun GlassBackdropBox(
             }
         }
 
-        // Frosted dark tint + subtle top specular reflection
+        // Clean dark frosted tint (no white haze gradient wash)
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .background(
                     if (supportsGpuBlur) tintColor
                     else tintColor.copy(alpha = (tintColor.alpha + 0.24f).coerceAtMost(0.92f))
-                )
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to topSpecularColor,
-                            0.18f to Color.White.copy(alpha = 0.03f),
-                            1.0f to Color.Transparent
-                        )
-                    )
                 )
         )
 

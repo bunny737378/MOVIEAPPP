@@ -187,6 +187,7 @@ internal fun DetailedEpisodeRow(
     episode: MetaEpisodeItem,
     fallbackPoster: String?,
     headers: Map<String, String>,
+    isActive: Boolean = false,
     onClick: () -> Unit
 ) {
     val thumb = episode.posterUrl ?: fallbackPoster
@@ -199,6 +200,7 @@ internal fun DetailedEpisodeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(if (isActive) AppColors.Accent.copy(alpha = 0.11f) else Color.Transparent)
             .clickable { onClick() }
             .testTag("meta_episode_row_${episode.number ?: 0}")
     ) {
@@ -228,9 +230,9 @@ internal fun DetailedEpisodeRow(
                         } else {
                             episode.title
                         },
-                        color = AppColors.TextPrimary,
+                        color = if (isActive) AppColors.Accent else AppColors.TextPrimary,
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         lineHeight = 19.sp
@@ -269,30 +271,32 @@ internal fun DetailedEpisodeRow(
 @Composable
 internal fun EpisodeNumberGridRow(
     rowEpisodes: List<MetaEpisodeItem>,
+    activeEpisodeData: String? = null,
     onEpisodeClick: (MetaEpisodeItem) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 3.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         rowEpisodes.forEach { ep ->
+            val isActive = activeEpisodeData != null && ep.data == activeEpisodeData
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(26.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(AppColors.SurfaceCard)
+                    .height(44.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (isActive) AppColors.Accent else AppColors.SurfaceCard)
                     .clickable { onEpisodeClick(ep) }
                     .testTag("meta_episode_box_${ep.number ?: 0}"),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
                     text = "${ep.number ?: "?"}",
-                    color = AppColors.TextPrimary,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
+                    color = if (isActive) Color.White else AppColors.TextPrimary,
+                    fontSize = 14.sp,
+                    fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
                 )
             }
         }

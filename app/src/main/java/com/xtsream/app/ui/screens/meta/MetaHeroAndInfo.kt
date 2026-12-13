@@ -77,28 +77,19 @@ internal fun MetaTopBanner(
         Box(
             modifier = Modifier
                 .statusBarsPadding()
-                .padding(horizontal = 8.dp, vertical = 8.dp)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
                 .size(48.dp)
                 .clip(CircleShape)
                 .clickable { onBack() }
                 .testTag("meta_banner_back_button"),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.44f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = AppIcons.ChevronBack,
-                    contentDescription = "Back",
-                    tint = Color.White,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
+            Icon(
+                imageVector = AppIcons.ChevronBack,
+                contentDescription = "Back",
+                tint = Color.White,
+                modifier = Modifier.size(24.dp)
+            )
         }
     }
 }
@@ -116,7 +107,7 @@ internal fun MetaTitleAndActions(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .padding(vertical = 10.dp)
     ) {
         // Title placed cleanly BELOW the 16:9 banner
         Text(
@@ -127,7 +118,9 @@ internal fun MetaTitleAndActions(
             lineHeight = 28.sp,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.testTag("meta_title_text")
+            modifier = Modifier
+                .padding(horizontal = 16.dp)
+                .testTag("meta_title_text")
         )
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -136,7 +129,9 @@ internal fun MetaTitleAndActions(
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.fillMaxWidth()
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
         ) {
             if (meta.sourceDisplayName.isNotBlank()) {
                 Box(
@@ -182,11 +177,12 @@ internal fun MetaTitleAndActions(
 
         Spacer(modifier = Modifier.height(14.dp))
 
-        // Half-circle curved action pills: Save, Description, See Downloads (+ Servers for movies)
+        // Full-bleed edge-to-edge scrollable half-circle curved action pills
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .horizontalScroll(rememberScrollState()),
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

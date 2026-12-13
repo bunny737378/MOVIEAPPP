@@ -188,12 +188,12 @@ object AppIcons {
 
     val SettingsOutlined: ImageVector by lazy { Settings }
 
-    // Tail-less crisp '<' chevron for back actions
+    // Tail-less bold '<' chevron for back actions
     val ChevronBack: ImageVector by lazy {
         icon("ChevronBack") {
             path(
                 stroke = strokeInk,
-                strokeLineWidth = 2.4f,
+                strokeLineWidth = 3.0f,
                 strokeLineCap = StrokeCap.Round,
                 strokeLineJoin = StrokeJoin.Round
             ) {

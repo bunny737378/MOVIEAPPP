@@ -93,6 +93,7 @@ tasks.withType<KotlinJvmCompile>().configureEach {
 
 dependencies {
     implementation(project(":provider"))
+    implementation(project(":player"))
     coreLibraryDesugaring(libs.desugar.jdk.libs.nio)
 
     implementation(libs.androidx.core.ktx)
@@ -101,7 +102,7 @@ dependencies {
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.preference.ktx)
     implementation(libs.androidx.annotation)
-    implementation(libs.androidx.palette)
+    // implementation(libs.androidx.palette)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     // implementation(libs.androidx.viewbinding)

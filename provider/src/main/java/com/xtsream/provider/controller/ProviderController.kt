@@ -32,11 +32,13 @@ import com.xtsream.provider.data.RepoInfo
 import com.xtsream.provider.data.SitePluginInfo
 import com.xtsream.provider.data.StreamServerItem
 import com.xtsream.provider.data.StremioAddonInfo
+import com.xtsream.provider.data.SubtitleTrackItem
 import com.xtsream.provider.data.TmdbSuggestion
 import com.xtsream.provider.data.TmdbSuggestionsApi
 import com.xtsream.provider.data.toMainPageRef
 import com.xtsream.provider.data.toMediaCardItem
 import com.xtsream.provider.data.toMetaUiData
+import okhttp3.OkHttpClient
 import com.xtsream.provider.engine.AddSourceResult
 import com.xtsream.provider.engine.ExtensionController
 import com.xtsream.provider.engine.InstalledExtensionInfo
@@ -145,6 +147,8 @@ object ProviderController {
     fun reinitNetworkClients(context: Context) {
         ExtensionController.reinitNetworkClients(context)
     }
+
+    fun playbackOkHttpClient(): OkHttpClient = com.lagradost.cloudstream3.app.baseClient
 
     fun clearHttpCache(context: Context): Long =
         ExtensionController.clearHttpCache(context)
@@ -501,7 +505,7 @@ object ProviderController {
         meta: MetaUiData,
         episode: MetaEpisodeItem?,
         onServerFound: suspend (StreamServerItem) -> Unit,
-        onSubtitleCountUpdated: suspend (Int) -> Unit
+        onSubtitlesUpdated: suspend (List<SubtitleTrackItem>) -> Unit
     ) = withContext(Dispatchers.IO) {
         val api = ExtensionController.resolveApi(meta.apiKey, meta.apiName)
             ?: throw IllegalStateException("Provider is not loaded.")
@@ -512,7 +516,7 @@ object ProviderController {
                 meta = meta,
                 episode = episode,
                 onServerFound = onServerFound,
-                onSubtitleCountUpdated = onSubtitleCountUpdated
+                onSubtitlesUpdated = onSubtitlesUpdated
             )
         } else {
             loadCloudStreamLinksRealtime(
@@ -520,7 +524,7 @@ object ProviderController {
                 meta = meta,
                 episode = episode,
                 onServerFound = onServerFound,
-                onSubtitleCountUpdated = onSubtitleCountUpdated
+                onSubtitlesUpdated = onSubtitlesUpdated
             )
         }
     }
@@ -530,7 +534,7 @@ object ProviderController {
         meta: MetaUiData,
         episode: MetaEpisodeItem?,
         onServerFound: suspend (StreamServerItem) -> Unit,
-        onSubtitleCountUpdated: suspend (Int) -> Unit
+        onSubtitlesUpdated: suspend (List<SubtitleTrackItem>) -> Unit
     ) {
         val parsed = parseStremioUrl(meta.url)
         val stremioType = parsed?.first ?: if (meta.isMovieLike) "movie" else "series"
@@ -539,15 +543,40 @@ object ProviderController {
         if (videoId.isBlank()) return
 
         val enabledAddons = StremioRepository.getEnabledAddons()
+        val collectedSubs = Collections.synchronizedList(mutableListOf<SubtitleTrackItem>())
+        val seenSubUrls = Collections.synchronizedSet(HashSet<String>())
+
+        fun registerSubtitles(items: List<SubtitleTrackItem>): List<SubtitleTrackItem> {
+            var addedAny = false
+            synchronized(collectedSubs) {
+                items.forEach { sub ->
+                    val key = sub.url.trim()
+                    if (key.isNotBlank() && seenSubUrls.add(key)) {
+                        collectedSubs.add(sub)
+                        addedAny = true
+                    }
+                }
+                return if (addedAny) collectedSubs.toList() else emptyList()
+            }
+        }
+
         coroutineScope {
             val subDeferred = async(Dispatchers.IO) {
                 runCatching {
-                    StremioClient.fetchSubtitlesCount(
+                    StremioClient.fetchSubtitles(
                         allEnabledAddons = enabledAddons,
                         type = stremioType,
                         videoId = videoId
-                    )
-                }.getOrDefault(0)
+                    ).mapIndexed { idx, s ->
+                        SubtitleTrackItem(
+                            id = s.id.ifBlank { "stremio_addon_sub_$idx" },
+                            label = formatSubtitleLabel(s.lang),
+                            language = s.lang,
+                            url = s.url,
+                            mimeType = inferSubtitleMimeType(s.url)
+                        )
+                    }
+                }.getOrDefault(emptyList())
             }
 
             StremioClient.fetchStreamsRealtime(
@@ -556,15 +585,32 @@ object ProviderController {
                 type = stremioType,
                 videoId = videoId,
                 onAddonStreams = { _, batch ->
+                    val batchSubs = batch.flatMap { st ->
+                        st.subtitles.mapIndexed { idx, sub ->
+                            SubtitleTrackItem(
+                                id = sub.id.ifBlank { "stremio_stream_sub_$idx" },
+                                label = formatSubtitleLabel(sub.lang),
+                                language = sub.lang,
+                                url = sub.url,
+                                mimeType = inferSubtitleMimeType(sub.url),
+                                headers = st.headers
+                            )
+                        }
+                    }
+                    val updatedSubs = registerSubtitles(batchSubs)
+                    if (updatedSubs.isNotEmpty()) {
+                        onSubtitlesUpdated(updatedSubs)
+                    }
                     batch.mapNotNull { it.toStreamServerItem() }.forEach { server ->
                         onServerFound(server)
                     }
                 }
             )
 
-            val addonSubsCount = subDeferred.await()
-            if (addonSubsCount > 0) {
-                onSubtitleCountUpdated(addonSubsCount)
+            val addonSubs = subDeferred.await()
+            val updatedSubs = registerSubtitles(addonSubs)
+            if (updatedSubs.isNotEmpty()) {
+                onSubtitlesUpdated(updatedSubs)
             }
         }
     }
@@ -574,7 +620,7 @@ object ProviderController {
         meta: MetaUiData,
         episode: MetaEpisodeItem?,
         onServerFound: suspend (StreamServerItem) -> Unit,
-        onSubtitleCountUpdated: suspend (Int) -> Unit
+        onSubtitlesUpdated: suspend (List<SubtitleTrackItem>) -> Unit
     ) {
         val targets: List<Pair<String, String?>> = if (episode != null) {
             val subUrl = episode.subData?.trim()?.takeIf { it.isNotBlank() }
@@ -600,7 +646,8 @@ object ProviderController {
             listOf(movieData to null)
         }
 
-        val uniqueSubs = Collections.synchronizedSet(HashSet<String>())
+        val uniqueSubKeys = Collections.synchronizedSet(HashSet<String>())
+        val collectedSubs = Collections.synchronizedList(mutableListOf<SubtitleTrackItem>())
 
         coroutineScope {
             targets.map { (targetData, audioTag) ->
@@ -612,15 +659,29 @@ object ProviderController {
                                 data = targetData,
                                 isCasting = false,
                                 subtitleCallback = { subFile ->
-                                    if (uniqueSubs.add("${subFile.url}::${subFile.lang}")) {
-                                        val count = uniqueSubs.size
+                                    val cleanSubUrl = subFile.url.trim()
+                                    if (cleanSubUrl.isNotBlank() && uniqueSubKeys.add("${cleanSubUrl}::${subFile.lang}")) {
+                                        val langCode = subFile.langTag?.takeIf { it.isNotBlank() } ?: subFile.lang
+                                        val track = SubtitleTrackItem(
+                                            id = "cs_sub_${collectedSubs.size}_${cleanSubUrl.hashCode()}",
+                                            label = formatSubtitleLabel(subFile.lang.ifBlank { langCode }),
+                                            language = langCode,
+                                            url = cleanSubUrl,
+                                            mimeType = inferSubtitleMimeType(cleanSubUrl),
+                                            headers = subFile.headers.orEmpty()
+                                        )
+                                        val snapshot = synchronized(collectedSubs) {
+                                            collectedSubs.add(track)
+                                            collectedSubs.toList()
+                                        }
                                         kotlinx.coroutines.runBlocking {
-                                            onSubtitleCountUpdated(count)
+                                            onSubtitlesUpdated(snapshot)
                                         }
                                     }
                                 },
                                 callback = { link ->
-                                    val item = link.toStreamServerItem(audioTag, uniqueSubs.size)
+                                    val subSnapshot = synchronized(collectedSubs) { collectedSubs.toList() }
+                                    val item = link.toStreamServerItem(audioTag, subSnapshot)
                                     if (item != null) {
                                         kotlinx.coroutines.runBlocking {
                                             onServerFound(item)
@@ -638,7 +699,10 @@ object ProviderController {
         }
     }
 
-    private fun ExtractorLink.toStreamServerItem(audioTag: String?, currentSubs: Int): StreamServerItem? {
+    private fun ExtractorLink.toStreamServerItem(
+        audioTag: String?,
+        currentSubs: List<SubtitleTrackItem>
+    ): StreamServerItem? {
         val cleanUrl = url.trim()
         if (cleanUrl.isBlank()) return null
         val qLabel = Qualities.getStringByInt(quality).ifBlank {
@@ -648,8 +712,18 @@ object ProviderController {
             ExtractorLinkType.M3U8 -> "HLS"
             ExtractorLinkType.DASH -> "DASH"
             ExtractorLinkType.TORRENT, ExtractorLinkType.MAGNET -> "TORRENT"
-            ExtractorLinkType.VIDEO -> "MP4"
-            else -> if (cleanUrl.contains(".m3u8", ignoreCase = true)) "HLS" else "VIDEO"
+            ExtractorLinkType.VIDEO -> if (cleanUrl.contains(".mkv", ignoreCase = true)) "MKV" else "MP4"
+            else -> when {
+                cleanUrl.contains(".m3u8", ignoreCase = true) -> "HLS"
+                cleanUrl.contains(".mpd", ignoreCase = true) -> "DASH"
+                cleanUrl.contains(".mkv", ignoreCase = true) -> "MKV"
+                else -> "VIDEO"
+            }
+        }
+        val resolvedMime = when (type) {
+            ExtractorLinkType.M3U8 -> "application/x-mpegURL"
+            ExtractorLinkType.DASH -> "application/dash+xml"
+            else -> inferVideoMimeType(cleanUrl)
         }
         val cleanName = name.trim().ifBlank { source.trim().ifBlank { "Server" } }
         val cleanSource = source.trim().ifBlank { cleanName }
@@ -669,7 +743,10 @@ object ProviderController {
             audioTag = resolvedAudio,
             typeBadge = typeLabel,
             extraInfo = extra,
-            subtitleCount = currentSubs
+            subtitleCount = currentSubs.size,
+            headers = getAllHeaders(),
+            mimeType = resolvedMime,
+            subtitles = currentSubs
         )
     }
 
@@ -684,6 +761,7 @@ object ProviderController {
             !infoHash.isNullOrBlank() -> "TORRENT"
             link.contains(".m3u8", ignoreCase = true) -> "HLS"
             link.contains(".mpd", ignoreCase = true) -> "DASH"
+            link.contains(".mkv", ignoreCase = true) -> "MKV"
             !externalUrl.isNullOrBlank() -> "WEB"
             else -> "DIRECT"
         }
@@ -691,6 +769,16 @@ object ProviderController {
         val sizeStr = videoSize?.takeIf { it > 0L }?.let { formatBytesCompact(it) }
         val descLine = rawTitle.replace("\n", " • ").trim().takeIf { it.isNotBlank() && it != displayTitle }
         val extra = listOfNotNull(sizeStr, descLine).joinToString(" • ").ifBlank { null }
+        val streamSubs = subtitles.mapIndexed { idx, s ->
+            SubtitleTrackItem(
+                id = s.id.ifBlank { "stremio_srv_sub_$idx" },
+                label = formatSubtitleLabel(s.lang),
+                language = s.lang,
+                url = s.url,
+                mimeType = inferSubtitleMimeType(s.url),
+                headers = headers
+            )
+        }
         return StreamServerItem(
             id = "${addonName}_${link}_${fileIdx ?: 0}",
             name = displayTitle,
@@ -700,8 +788,46 @@ object ProviderController {
             audioTag = detectAudioTag(combinedText),
             typeBadge = typeBadge,
             extraInfo = extra,
-            subtitleCount = subtitlesCount
+            subtitleCount = maxOf(subtitlesCount, streamSubs.size),
+            headers = headers,
+            mimeType = inferVideoMimeType(link),
+            subtitles = streamSubs
         )
+    }
+
+    private fun inferVideoMimeType(url: String): String? {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            path.endsWith(".m3u8") || url.contains(".m3u8", ignoreCase = true) -> "application/x-mpegURL"
+            path.endsWith(".mpd") || url.contains(".mpd", ignoreCase = true) -> "application/dash+xml"
+            path.endsWith(".mkv") -> "video/x-matroska"
+            path.endsWith(".webm") -> "video/webm"
+            path.endsWith(".mp4") || path.endsWith(".m4v") -> "video/mp4"
+            else -> null
+        }
+    }
+
+    private fun inferSubtitleMimeType(url: String): String? {
+        val path = url.substringBefore('?').substringBefore('#').lowercase()
+        return when {
+            path.endsWith(".vtt") || url.contains(".vtt", ignoreCase = true) -> "text/vtt"
+            path.endsWith(".srt") || url.contains(".srt", ignoreCase = true) -> "application/x-subrip"
+            path.endsWith(".ass") || path.endsWith(".ssa") -> "text/x-ssa"
+            path.endsWith(".ttml") || path.endsWith(".dfxp") -> "application/ttml+xml"
+            else -> "application/x-subrip"
+        }
+    }
+
+    private fun formatSubtitleLabel(rawLang: String): String {
+        val trimmed = rawLang.trim()
+        if (trimmed.isBlank()) return "Subtitle"
+        if (trimmed.length in 2..3) {
+            val display = java.util.Locale(trimmed).getDisplayLanguage(java.util.Locale.ENGLISH)
+            if (display.isNotBlank() && !display.equals(trimmed, ignoreCase = true)) {
+                return display
+            }
+        }
+        return trimmed.replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
     }
 
     private fun formatBytesCompact(bytes: Long): String {

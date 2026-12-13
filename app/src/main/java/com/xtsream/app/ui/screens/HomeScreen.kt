@@ -55,6 +55,8 @@ import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.components.ProviderPickerSheet
 import com.xtsream.app.ui.components.buildCoilRequest
+import com.xtsream.app.ui.components.glassBlurSource
+import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.HomeViewModel
 import com.xtsream.provider.controller.ProviderController
@@ -84,6 +86,8 @@ fun HomeScreen(
 
     var showProviderPicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
+    // Dedicated sibling blur state for Home's top bar so it NEVER samples an ancestor GraphicsLayer
+    val homeGlassState = rememberGlassBlurState()
 
     val hasHero = !isBooting && loadedProviders.isNotEmpty() && !state.isLoading && state.featuredItems.isNotEmpty()
 
@@ -143,18 +147,16 @@ fun HomeScreen(
         }
     }
 
-    val solidHeaderBg by animateColorAsState(
-        targetValue = if (isScrolledPastHero) AppColors.NavBarBg else Color.Transparent,
-        animationSpec = tween(durationMillis = 220),
-        label = "home_header_bg"
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AppColors.Background)
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .glassBlurSource(homeGlassState)
+        ) {
             when {
                 isBooting -> {
                     M3LoadingView()
@@ -215,17 +217,19 @@ fun HomeScreen(
                     ) {
                         if (state.featuredItems.isNotEmpty()) {
                             item(key = "hero_banner") {
-                                FullBleedHeroSlider(
-                                    items = state.featuredItems,
-                                    watchlistUrls = watchlist.map { it.url }.toSet(),
-                                    onDetailsClick = { item -> onMediaClick(item, null) },
-                                    onToggleBookmark = { item ->
-                                        val added = WatchlistStore.toggleWatchlist(item)
-                                        AppToastManager.showSuccess(
-                                            if (added) "Added to My List" else "Removed from My List"
-                                        )
-                                    }
-                                )
+                                key(state.providerKey, state.featuredItems.size) {
+                                    FullBleedHeroSlider(
+                                        items = state.featuredItems,
+                                        watchlistUrls = watchlist.map { it.url }.toSet(),
+                                        onDetailsClick = { item -> onMediaClick(item, null) },
+                                        onToggleBookmark = { item ->
+                                            val added = WatchlistStore.toggleWatchlist(item)
+                                            AppToastManager.showSuccess(
+                                                if (added) "Added to My List" else "Removed from My List"
+                                            )
+                                        }
+                                    )
+                                }
                             }
                         } else {
                             item(key = "top_spacer") {
@@ -319,10 +323,9 @@ fun HomeScreen(
 
                 if (isScrolledPastHero) {
                     GlassBackdropBox(
-                        glassState = glassState,
+                        glassState = homeGlassState,
                         blurRadiusDp = blurRadiusDp,
-                        tintColor = AppColors.NavBarBg.copy(alpha = 0.56f),
-                        topSpecularColor = Color.White.copy(alpha = 0.14f),
+                        tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("home_glass_top_bar")
@@ -390,7 +393,7 @@ private fun FullBleedHeroSlider(
                 state = pagerState,
                 modifier = Modifier.fillMaxSize()
             ) { page ->
-                val item = items[page]
+                val item = items.getOrNull(page) ?: return@HorizontalPager
                 val isSaved = item.url in watchlistUrls
 
                 Box(

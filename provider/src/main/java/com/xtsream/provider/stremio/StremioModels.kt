@@ -166,6 +166,12 @@ data class StremioMeta(
     val website: String? = null
 )
 
+data class StremioSubtitle(
+    val id: String,
+    val url: String,
+    val lang: String
+)
+
 data class StremioStream(
     val addonName: String,
     val name: String? = null,
@@ -179,7 +185,8 @@ data class StremioStream(
     val headers: Map<String, String> = emptyMap(),
     val filename: String? = null,
     val videoSize: Long? = null,
-    val subtitlesCount: Int = 0
+    val subtitlesCount: Int = 0,
+    val subtitles: List<StremioSubtitle> = emptyList()
 ) {
     val resolvedLink: String
         get() = when {

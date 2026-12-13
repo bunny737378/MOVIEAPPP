@@ -259,7 +259,7 @@ fun BlurSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text("Clear (0)", color = AppColors.TextMuted, fontSize = 11.sp)
+                    Text("Min (${BlurSettingsStore.MIN_BLUR_RADIUS.toInt()})", color = AppColors.TextMuted, fontSize = 11.sp)
                     Text("Default (${BlurSettingsStore.DEFAULT_BLUR_RADIUS.toInt()})", color = AppColors.TextMuted, fontSize = 11.sp)
                     Text("Max (${BlurSettingsStore.MAX_BLUR_RADIUS.toInt()})", color = AppColors.TextMuted, fontSize = 11.sp)
                 }

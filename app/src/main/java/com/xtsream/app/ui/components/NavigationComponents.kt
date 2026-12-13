@@ -49,8 +49,7 @@ fun AppBottomBar(
     GlassBackdropBox(
         glassState = glassState,
         blurRadiusDp = blurRadiusDp,
-        tintColor = AppColors.NavBarBg.copy(alpha = 0.56f),
-        topSpecularColor = Color.White.copy(alpha = 0.14f),
+        tintColor = AppColors.NavBarBg.copy(alpha = 0.64f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("app_bottom_bar")

@@ -330,49 +330,65 @@ object StremioClient {
         }
     }
 
-    suspend fun fetchSubtitlesCount(
+    suspend fun fetchSubtitles(
         allEnabledAddons: List<StremioAddonRecord>,
         type: String,
         videoId: String
-    ): Int = withContext(Dispatchers.IO) {
+    ): List<StremioSubtitle> = withContext(Dispatchers.IO) {
         val candidates = allEnabledAddons.filter { addon ->
             addon.manifest.matchesResource("subtitles", type, videoId) ||
                 (addon.manifest.hasResource("subtitles") &&
                     (addon.manifest.types.isEmpty() || addon.manifest.types.any { it.equals(type, ignoreCase = true) }))
         }
-        if (candidates.isEmpty()) return@withContext 0
+        if (candidates.isEmpty()) return@withContext emptyList()
 
         val encodedType = encodeSegment(type)
         val encodedId = encodeSegment(videoId)
-        val uniqueIds = java.util.Collections.synchronizedSet(HashSet<String>())
+        val colonId = if (videoId.contains(':')) encodeSegmentPreservingColon(videoId) else null
+        val collected = java.util.Collections.synchronizedList(mutableListOf<StremioSubtitle>())
 
         coroutineScope {
             candidates.map { addon ->
                 async(Dispatchers.IO) {
                     runCatching {
-                        val url = "${addon.baseUrl}/subtitles/$encodedType/$encodedId.json${addon.querySuffix}"
-                        val text = withTimeoutOrNull(12_000L) {
-                            app.get(
-                                url = url,
-                                headers = requestHeaders,
-                                cacheTime = 5,
-                                cacheUnit = TimeUnit.MINUTES
-                            ).text.trim()
-                        } ?: return@runCatching
-                        if (!text.startsWith("{")) return@runCatching
-                        val arr = JSONObject(text).optJSONArray("subtitles") ?: return@runCatching
-                        for (i in 0 until arr.length()) {
-                            val obj = arr.optJSONObject(i) ?: continue
-                            val subUrl = obj.optCleanString("url")
-                            val subId = obj.optCleanString("id") ?: "${addon.manifest.id}_$i"
-                            uniqueIds.add(subUrl ?: subId)
+                        val candidateUrls = buildList {
+                            add("${addon.baseUrl}/subtitles/$encodedType/$encodedId.json${addon.querySuffix}")
+                            if (colonId != null && colonId != encodedId) {
+                                add("${addon.baseUrl}/subtitles/$encodedType/$colonId.json${addon.querySuffix}")
+                            }
+                        }
+                        for (url in candidateUrls) {
+                            val text = withTimeoutOrNull(12_000L) {
+                                app.get(
+                                    url = url,
+                                    headers = requestHeaders,
+                                    cacheTime = 5,
+                                    cacheUnit = TimeUnit.MINUTES
+                                ).text.trim()
+                            } ?: continue
+                            if (!text.startsWith("{")) continue
+                            val arr = JSONObject(text).optJSONArray("subtitles") ?: continue
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val subUrl = obj.optCleanString("url") ?: continue
+                                val subLang = obj.optCleanString("lang") ?: "Unknown"
+                                val subId = obj.optCleanString("id") ?: "${addon.manifest.id}_$i"
+                                collected.add(StremioSubtitle(id = subId, url = subUrl, lang = subLang))
+                            }
+                            if (arr.length() > 0) break
                         }
                     }
                 }
             }.awaitAll()
         }
-        uniqueIds.size
+        collected.distinctBy { it.url }
     }
+
+    suspend fun fetchSubtitlesCount(
+        allEnabledAddons: List<StremioAddonRecord>,
+        type: String,
+        videoId: String
+    ): Int = fetchSubtitles(allEnabledAddons, type, videoId).size
 
     private fun parseStream(obj: JSONObject, addonName: String): StremioStream? {
         val url = obj.optCleanString("url")
@@ -385,7 +401,18 @@ object StremioClient {
         val title = obj.optCleanString("title")
         val description = obj.optCleanString("description")
         val fileIdx = if (obj.has("fileIdx") && !obj.isNull("fileIdx")) obj.optInt("fileIdx") else null
-        val embeddedSubs = obj.optJSONArray("subtitles")?.length() ?: 0
+        val embeddedSubsArr = obj.optJSONArray("subtitles")
+        val embeddedSubs = buildList {
+            if (embeddedSubsArr != null) {
+                for (i in 0 until embeddedSubsArr.length()) {
+                    val sObj = embeddedSubsArr.optJSONObject(i) ?: continue
+                    val sUrl = sObj.optCleanString("url") ?: continue
+                    val sLang = sObj.optCleanString("lang") ?: "Unknown"
+                    val sId = sObj.optCleanString("id") ?: "stream_sub_$i"
+                    add(StremioSubtitle(id = sId, url = sUrl, lang = sLang))
+                }
+            }
+        }
 
         val hints = obj.optJSONObject("behaviorHints")
         val filename = hints?.optCleanString("filename")
@@ -415,7 +442,8 @@ object StremioClient {
             headers = headers,
             filename = filename,
             videoSize = videoSize,
-            subtitlesCount = embeddedSubs
+            subtitlesCount = embeddedSubs.size,
+            subtitles = embeddedSubs
         )
     }
 

@@ -10,7 +10,7 @@ object BlurSettingsStore {
     private const val PREFS_NAME = "movieappp_appearance_prefs"
     private const val KEY_BLUR_RADIUS = "glass_blur_radius_dp"
     const val DEFAULT_BLUR_RADIUS = 18f
-    const val MIN_BLUR_RADIUS = 0f
+    const val MIN_BLUR_RADIUS = 7f
     const val MAX_BLUR_RADIUS = 35f
 
     private var prefs: SharedPreferences? = null
