@@ -39,6 +39,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -198,93 +199,58 @@ internal fun YouTubeSeekRippleOverlay(
 ) {
     if (seekSeconds == 0) return
     val isForward = seekSeconds > 0
-    val absSec = kotlin.math.abs(seekSeconds)
-
-    val infiniteTransition = rememberInfiniteTransition(label = "snora_seek_ripple")
-    val a1 by infiniteTransition.animateFloat(
-        initialValue = 0.22f,
+    val seconds = kotlin.math.abs(seekSeconds)
+    val pulse by rememberInfiniteTransition(label = "snora_seek_pulse").animateFloat(
+        initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 650
-                0.22f at 0
-                1f at 220
-                0.22f at 440
-            }
-        ),
-        label = "a1"
+        animationSpec = infiniteRepeatable(animation = tween(durationMillis = 700)),
+        label = "snora_seek_pulse_value"
     )
-    val a2 by infiniteTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 650
-                0.22f at 110
-                1f at 330
-                0.22f at 550
-            }
-        ),
-        label = "a2"
-    )
-    val a3 by infiniteTransition.animateFloat(
-        initialValue = 0.22f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 650
-                0.22f at 220
-                1f at 440
-                0.22f at 650
-            }
-        ),
-        label = "a3"
-    )
+    val chevron = if (isForward) PlayerIcons.Forward10 else PlayerIcons.Replay10
 
     BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = if (isForward) Alignment.CenterEnd else Alignment.CenterStart
     ) {
-        val chevronSize = (minOf(maxWidth, maxHeight) * 0.085f).coerceIn(18.dp, 28.dp)
-        Box(
+        val iconSize = (minOf(maxWidth, maxHeight) * 0.12f).coerceIn(32.dp, 48.dp)
+        Column(
             modifier = Modifier
-                .fillMaxHeight()
-                .fillMaxWidth(0.38f)
-                .background(
-                    Brush.horizontalGradient(
-                        if (isForward) listOf(Color.Transparent, Color(0x36FFFFFF))
-                        else listOf(Color(0x36FFFFFF), Color.Transparent)
-                    )
-                ),
-            contentAlignment = Alignment.Center
+                .padding(horizontal = 42.dp)
+                .size(112.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy((-6).dp)
-                ) {
-                    val alphas = if (isForward) listOf(a1, a2, a3) else listOf(a3, a2, a1)
-                    val icon = if (isForward) PlayerIcons.ChevronRight else PlayerIcons.ChevronBack
-                    alphas.forEach { alpha ->
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = alpha),
-                            modifier = Modifier.size(chevronSize)
-                        )
-                    }
+            Box(contentAlignment = Alignment.Center) {
+                Canvas(Modifier.size(82.dp)) {
+                    val radius = 31.dp.toPx()
+                    drawCircle(Color.Black.copy(alpha = 0.28f), radius = radius)
+                    drawCircle(
+                        color = Color(0xFF64A8FF).copy(alpha = (1f - pulse) * 0.82f),
+                        radius = radius + 10.dp.toPx() * pulse,
+                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.dp.toPx())
+                    )
                 }
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = if (isForward) "+${absSec}s" else "-${absSec}s",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
+                Icon(
+                    imageVector = chevron,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier
+                        .size(iconSize)
+                        .graphicsLayer {
+                            val wave = kotlin.math.sin(pulse * Math.PI).toFloat()
+                            val scale = 1f + 0.12f * wave
+                            scaleX = scale
+                            scaleY = scale
+                            rotationZ = (if (isForward) 1f else -1f) * 18f * wave
+                        }
                 )
             }
+            Text(
+                text = if (isForward) "+${seconds}s" else "−${seconds}s",
+                color = Color.White,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
@@ -297,30 +263,21 @@ internal fun SlideSeekFloatingOverlay(
     modifier: Modifier = Modifier
 ) {
     val sign = if (deltaMs >= 0L) "+" else "-"
-    val absDeltaStr = formatDurationMs(kotlin.math.abs(deltaMs))
-    Box(
+    val preview = "${formatDurationMs(targetMs)}  [$sign${formatDurationMs(kotlin.math.abs(deltaMs))}]"
+    Text(
+        text = preview,
         modifier = modifier
-            .clip(RoundedCornerShape(10.dp))
-            .background(Color(0xDC0D0E12))
-            .padding(horizontal = 16.dp, vertical = 9.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(
-                text = formatDurationMs(targetMs),
-                color = Color.White,
-                fontSize = 16.sp,
-                fontWeight = FontWeight.Bold
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = "$sign$absDeltaStr  /  ${formatDurationMs(durationMs)}",
-                color = Color.White.copy(alpha = 0.72f),
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium
-            )
-        }
-    }
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp)
+            .testTag("slide_seek_time_text"),
+        color = Color.White,
+        fontSize = 30.sp,
+        fontWeight = FontWeight.Normal,
+        textAlign = TextAlign.Center,
+        style = androidx.compose.ui.text.TextStyle(
+            shadow = androidx.compose.ui.graphics.Shadow(Color.Black, blurRadius = 10f)
+        )
+    )
 }
 
 @Composable
@@ -329,102 +286,15 @@ internal fun VolumeGesturePill(
     isLandscape: Boolean
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
-    val animatedFrac by animateFloatAsState(
-        targetValue = clamped,
-        animationSpec = tween(durationMillis = 80),
-        label = "volume_gesture_frac"
+    val isMute = clamped <= 0.01f
+    val accent = if (clamped > 0.5f) Color(0xFFFFB86B) else Color(0xFF64A8FF)
+    GestureLevelIndicator(
+        fraction = clamped,
+        landscape = isLandscape,
+        icon = if (isMute) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
+        tint = accent,
+        description = "Volume"
     )
-    val pct = (clamped * 100f).toInt()
-    val isMute = pct <= 1
-    val accent = MaterialTheme.colorScheme.secondary
-
-    if (!isLandscape) {
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xDC0D0E12))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = if (isMute) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .width(88.dp)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedFrac)
-                            .background(accent)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "$pct%",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(34.dp),
-                    textAlign = TextAlign.End
-                )
-            }
-        }
-    } else {
-        Box(
-            modifier = Modifier
-                .width(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xDC0D0E12))
-                .padding(vertical = 12.dp, horizontal = 4.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = if (isMute) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
-                    contentDescription = null,
-                    tint = accent,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .width(5.dp)
-                        .height(86.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(animatedFrac)
-                            .align(Alignment.BottomCenter)
-                            .background(accent)
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "$pct%",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(36.dp),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
-                )
-            }
-        }
-    }
 }
 
 @Composable
@@ -432,106 +302,99 @@ internal fun BrightnessGesturePill(
     fraction: Float,
     isLandscape: Boolean
 ) {
-    val clamped = fraction.coerceIn(0f, 1f)
-    val animatedFrac by animateFloatAsState(
-        targetValue = clamped,
-        animationSpec = tween(durationMillis = 80),
-        label = "brightness_gesture_frac"
+    GestureLevelIndicator(
+        fraction = fraction.coerceIn(0f, 1f),
+        landscape = isLandscape,
+        icon = PlayerIcons.Brightness,
+        tint = Color.White,
+        description = "Brightness"
     )
-    val pct = (clamped * 100f).toInt()
-    val sunGold = Color(0xFFFFD54F)
+}
 
-    if (!isLandscape) {
-        Box(
+@Composable
+private fun GestureLevelIndicator(
+    fraction: Float,
+    landscape: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    tint: Color,
+    description: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = description,
+            tint = tint,
+            modifier = Modifier.size(if (landscape) 28.dp else 24.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Canvas(
             modifier = Modifier
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xDC0D0E12))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .width(if (landscape) 8.dp else 6.dp)
+                .height(if (landscape) 112.dp else 92.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    imageVector = PlayerIcons.Brightness,
-                    contentDescription = null,
-                    tint = sunGold,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Box(
-                    modifier = Modifier
-                        .width(88.dp)
-                        .height(5.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .fillMaxWidth(animatedFrac)
-                            .background(sunGold)
-                    )
-                }
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = "$pct%",
-                    color = Color.White,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(34.dp),
-                    textAlign = TextAlign.End
-                )
-            }
-        }
-    } else {
-        Box(
-            modifier = Modifier
-                .width(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(Color(0xDC0D0E12))
-                .padding(vertical = 12.dp, horizontal = 4.dp)
-        ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Icon(
-                    imageVector = PlayerIcons.Brightness,
-                    contentDescription = null,
-                    tint = sunGold,
-                    modifier = Modifier.size(19.dp)
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                Box(
-                    modifier = Modifier
-                        .width(5.dp)
-                        .height(86.dp)
-                        .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .fillMaxHeight(animatedFrac)
-                            .align(Alignment.BottomCenter)
-                            .background(sunGold)
-                    )
-                }
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = "$pct%",
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.width(36.dp),
-                    textAlign = TextAlign.Center,
-                    maxLines = 1
+            val radius = CornerRadius(size.width / 2f, size.width / 2f)
+            drawRoundRect(
+                color = Color.White.copy(alpha = 0.24f),
+                size = size,
+                cornerRadius = radius
+            )
+            val activeHeight = size.height * fraction
+            if (activeHeight > 0f) {
+                drawRoundRect(
+                    color = Color(0xFF64A8FF),
+                    topLeft = Offset(0f, size.height - activeHeight),
+                    size = Size(size.width, activeHeight),
+                    cornerRadius = radius
                 )
             }
         }
     }
 }
 
+@Composable
+internal fun SnoraLoadingIndicator(
+    modifier: Modifier = Modifier,
+    color: Color = Color.White
+) {
+    val transition = rememberInfiniteTransition(label = "snora_loading")
+    val rotation by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = tween(900, easing = androidx.compose.animation.core.LinearEasing)
+        ),
+        label = "snora_loading_rotation"
+    )
+    Canvas(modifier = modifier) {
+        val stroke = size.minDimension * 0.095f
+        drawArc(
+            color = color.copy(alpha = 0.24f),
+            startAngle = 0f,
+            sweepAngle = 360f,
+            useCenter = false,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        )
+        drawArc(
+            color = color,
+            startAngle = rotation,
+            sweepAngle = 250f,
+            useCenter = false,
+            style = androidx.compose.ui.graphics.drawscope.Stroke(
+                stroke,
+                cap = androidx.compose.ui.graphics.StrokeCap.Round
+            )
+        )
+    }
+}
+
 internal fun formatDurationMs(ms: Long): String {
-    val totalSeconds = (ms.coerceAtLeast(0L) / 1000L)
+    val totalSeconds = ms.coerceAtLeast(0L) / 1000L
     val hours = totalSeconds / 3600L
     val minutes = (totalSeconds % 3600L) / 60L
     val seconds = totalSeconds % 60L
