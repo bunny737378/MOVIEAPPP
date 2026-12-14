@@ -35,7 +35,11 @@ data class PlayerSubtitleStyle(
     val backgroundAlpha: Float = 0.45f,
     val bold: Boolean = false,
     val edgeShadow: Boolean = true,
-    val bottomPaddingDp: Float = 18f
+    val bottomPaddingDp: Float = 18f,
+    val landscapeBottomDp: Float = 20f,
+    val landscapeHorizontalOffsetDp: Float = 0f,
+    val portraitBottomDp: Float = 14f,
+    val portraitHorizontalOffsetDp: Float = 0f
 )
 
 data class PlayerTrackOption(
@@ -69,6 +73,9 @@ data class PlayerEpisodeEntry(
     val subtitle: String? = null,
     val thumbnailUrl: String? = null,
     val thumbnailHeaders: Map<String, String> = emptyMap(),
+    val score: String? = null,
+    val hasSub: Boolean = false,
+    val hasDub: Boolean = false,
     val isPlaying: Boolean = false
 )
 
@@ -95,6 +102,7 @@ data class PlayerUiState(
     val durationMs: Long = 0L,
     val bufferedPositionMs: Long = 0L,
     val playbackSpeed: Float = 1.0f,
+    val audioBoostFraction: Float = 0f,
     val resizeMode: PlayerResizeMode = PlayerResizeMode.FIT,
     val videoTracks: List<PlayerTrackOption> = emptyList(),
     val selectedVideoTrackId: String? = null,

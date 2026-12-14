@@ -27,7 +27,15 @@ data class ParsedHlsMediaPlaylist(
     val targetDuration: Int,
     val version: Int,
     val mediaSequence: Long,
-    val segments: List<HlsSegment>
+    val segments: List<HlsSegment>,
+    val totalDurationMs: Long = 0L
+)
+
+private data class StreamProbeResult(
+    val isPlaylist: Boolean,
+    val playlistText: String?,
+    val finalUrl: String,
+    val contentLength: Long
 )
 
 object HlsPlaylistParser {
@@ -53,24 +61,41 @@ object HlsPlaylistParser {
             }
 
         val url = server.url.trim()
-        val looksLikeHls = url.contains(".m3u8", ignoreCase = true) ||
-            server.mimeType?.contains("mpegurl", ignoreCase = true) == true ||
-            server.typeBadge.equals("HLS", ignoreCase = true)
+        val obviousProgressiveExt = Regex("\\.(mp4|mkv|webm|avi|mov)(\\?.*)?$", RegexOption.IGNORE_CASE)
+            .containsMatchIn(url) &&
+            !url.contains(".m3u8", ignoreCase = true) &&
+            server.mimeType?.contains("mpegurl", ignoreCase = true) != true &&
+            !server.typeBadge.equals("HLS", ignoreCase = true)
 
-        if (!looksLikeHls) {
-            val contentLength = probeContentLength(client, url, server.headers)
+        val probe = if (obviousProgressiveExt) {
+            val len = probeContentLength(client, url, server.headers)
+            StreamProbeResult(
+                isPlaylist = false,
+                playlistText = null,
+                finalUrl = url,
+                contentLength = len
+            )
+        } else {
+            probeStreamAndMaybeFetchPlaylist(client, url, server.headers)
+        }
+
+        val playlistText = probe.playlistText.orEmpty()
+        val finalUrl = probe.finalUrl
+
+        if (!probe.isPlaylist || !playlistText.contains("#EXTM3U", ignoreCase = true)) {
+            val len = if (probe.contentLength > 0L) probe.contentLength else probeContentLength(client, finalUrl, server.headers)
             val fallbackLabel = server.qualityLabel.ifBlank { "Original" }
             val fallbackAudio = server.audioTag?.takeIf { it.isNotBlank() } ?: "Default Audio"
             return@withContext StreamInspectionResult(
                 isHls = false,
-                resolvedUrl = url,
+                resolvedUrl = finalUrl,
                 videoVariants = listOf(
                     HlsVideoVariant(
                         id = "direct",
                         label = fallbackLabel,
-                        detail = formatByteEstimate(contentLength),
+                        detail = formatByteEstimate(len),
                         bandwidth = 0L,
-                        url = url
+                        url = finalUrl
                     )
                 ),
                 audioOptions = listOf(
@@ -82,40 +107,11 @@ object HlsPlaylistParser {
                     )
                 ),
                 subtitleOptions = mergedExternalSubs,
-                contentLengthBytes = contentLength
-            )
-        }
-
-        val fetchResult = fetchText(client, url, server.headers)
-        val playlistText = fetchResult?.first.orEmpty()
-        val finalUrl = fetchResult?.second ?: url
-
-        if (!playlistText.contains("#EXTM3U")) {
-            val len = probeContentLength(client, url, server.headers)
-            return@withContext StreamInspectionResult(
-                isHls = false,
-                resolvedUrl = finalUrl,
-                videoVariants = listOf(
-                    HlsVideoVariant(
-                        id = "direct",
-                        label = server.qualityLabel.ifBlank { "Original" },
-                        detail = formatByteEstimate(len),
-                        url = finalUrl
-                    )
-                ),
-                audioOptions = listOf(
-                    HlsAudioOption(
-                        id = "default_audio",
-                        label = server.audioTag?.takeIf { it.isNotBlank() } ?: "Default Audio",
-                        isDefault = true
-                    )
-                ),
-                subtitleOptions = mergedExternalSubs,
                 contentLengthBytes = len
             )
         }
 
-        if (!playlistText.contains("#EXT-X-STREAM-INF")) {
+        if (!playlistText.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
             // Single media playlist (no master variants)
             val parsedMedia = parseMediaPlaylist(playlistText, finalUrl)
             val estLabel = server.qualityLabel.ifBlank { "Original" }
@@ -212,12 +208,16 @@ object HlsPlaylistParser {
                 }
                 if (!nextUrlLine.isNullOrBlank()) {
                     val variantUrl = resolveUrl(finalUrl, nextUrlLine)
-                    val bw = attrs["BANDWIDTH"]?.toLongOrNull() ?: 0L
+                    val bw = attrs["BANDWIDTH"]?.toLongOrNull()
+                        ?: attrs["AVERAGE-BANDWIDTH"]?.toLongOrNull()
+                        ?: 0L
                     val resolution = attrs["RESOLUTION"]
+                    val attrName = attrs["NAME"]?.takeIf { it.isNotBlank() }
                     val height = resolution?.substringAfter('x')?.toIntOrNull()
                     val label = when {
                         height != null && height >= 2100 -> "4K (${height}p)"
                         height != null -> "${height}p"
+                        attrName != null -> attrName
                         bw > 0L -> "${(bw / 1000L)} kbps"
                         else -> "Variant ${videoVariants.size + 1}"
                     }
@@ -364,12 +364,17 @@ object HlsPlaylistParser {
             }
         }
 
+        val totalDurationMs = (segments.sumOf { it.durationSec } * 1000.0)
+            .toLong()
+            .coerceAtLeast(0L)
+
         return ParsedHlsMediaPlaylist(
             baseUrl = playlistUrl,
             targetDuration = targetDuration,
             version = version,
             mediaSequence = mediaSequence,
-            segments = segments
+            segments = segments,
+            totalDurationMs = totalDurationMs
         )
     }
 
@@ -385,20 +390,20 @@ object HlsPlaylistParser {
 
     private fun parseAttributes(attrString: String): Map<String, String> {
         val result = linkedMapOf<String, String>()
-        val regex = Regex("""([A-Z0-9-]+)=("([^"]*)"|([^,]*))""")
+        val regex = Regex("""([A-Z0-9-]+)=("([^"]*)"|([^,]*))""", RegexOption.IGNORE_CASE)
         regex.findAll(attrString).forEach { match ->
             val key = match.groupValues[1].uppercase(Locale.US)
-            val value = match.groupValues[3].ifEmpty { match.groupValues[4] }
+            val value = match.groupValues[3].ifEmpty { match.groupValues[4].trim() }
             result[key] = value
         }
         return result
     }
 
-    private fun fetchText(
+    private fun probeStreamAndMaybeFetchPlaylist(
         client: OkHttpClient,
         url: String,
         headers: Map<String, String>
-    ): Pair<String, String>? {
+    ): StreamProbeResult {
         return runCatching {
             val req = Request.Builder()
                 .url(url)
@@ -410,12 +415,54 @@ object HlsPlaylistParser {
                 .get()
                 .build()
             client.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use null
-                val body = resp.body?.string().orEmpty()
                 val finalUrl = resp.request.url.toString()
-                body to finalUrl
+                val contentType = resp.header("Content-Type")?.lowercase(Locale.US)
+                val contentLength = resp.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0L } ?: -1L
+                val body = resp.body
+                    ?: return@use StreamProbeResult(false, null, finalUrl, contentLength)
+                if (!resp.isSuccessful) {
+                    return@use StreamProbeResult(false, null, finalUrl, contentLength)
+                }
+
+                val isPlaylistContentType = contentType?.contains("mpegurl") == true ||
+                    contentType?.contains("x-mpegurl") == true ||
+                    contentType?.contains("vnd.apple") == true
+
+                val source = body.source()
+                val peek = source.peek()
+                val headBuf = ByteArray(1024)
+                var headRead = 0
+                while (headRead < headBuf.size) {
+                    val n = peek.read(headBuf, headRead, headBuf.size - headRead)
+                    if (n <= 0) break
+                    headRead += n
+                }
+                val headText = headBuf.decodeToString(0, headRead)
+                    .removePrefix("\uFEFF")
+                    .trimStart()
+
+                val looksLikeExtM3u = isPlaylistContentType || headText.startsWith("#EXTM3U", ignoreCase = true)
+                if (!looksLikeExtM3u) {
+                    return@use StreamProbeResult(false, null, finalUrl, contentLength)
+                }
+
+                val maxBytes = 4L * 1024L * 1024L
+                val baos = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(16 * 1024)
+                var totalRead = 0L
+                while (totalRead < maxBytes) {
+                    val r = source.read(chunk, 0, minOf(chunk.size.toLong(), maxBytes - totalRead).toInt())
+                    if (r == -1) break
+                    baos.write(chunk, 0, r)
+                    totalRead += r
+                }
+                val fullText = baos.toByteArray().decodeToString()
+                val confirmedPlaylist = fullText.contains("#EXTM3U", ignoreCase = true)
+                StreamProbeResult(confirmedPlaylist, fullText, finalUrl, contentLength)
             }
-        }.getOrNull()
+        }.getOrElse {
+            StreamProbeResult(false, null, url, -1L)
+        }
     }
 
     private fun probeContentLength(

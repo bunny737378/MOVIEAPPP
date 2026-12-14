@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xtsream.app.data.WatchlistStore
+import com.xtsream.app.ui.components.GridDisplayMode
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.ProviderInfo
@@ -76,7 +77,7 @@ data class SearchUiState(
     val isSearching: Boolean = false,
     val isLoadingMore: Boolean = false,
     val hasSearched: Boolean = false,
-    val isGridView: Boolean = true,
+    val displayMode: GridDisplayMode = GridDisplayMode.GRID_NO_TITLE,
     val tmdbSuggestions: List<TmdbSuggestion> = emptyList(),
     val quickSuggestions: List<MediaCardItem> = emptyList(),
     val globalGroups: List<ProviderSearchGroup> = emptyList(),
@@ -216,8 +217,8 @@ class SearchViewModel : ViewModel() {
         _uiState.update { it.copy(filters = SearchFilters()) }
     }
 
-    fun toggleLayoutMode() {
-        _uiState.update { it.copy(isGridView = !it.isGridView) }
+    fun toggleLayoutMode(allowListAndTitle: Boolean = true) {
+        _uiState.update { it.copy(displayMode = it.displayMode.next(allowListAndTitle)) }
     }
 
     fun clearQuery() {

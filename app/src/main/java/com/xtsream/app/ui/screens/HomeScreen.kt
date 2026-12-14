@@ -349,13 +349,6 @@ fun HomeScreen(
                             )
                         }
                     }
-
-                    if (isScrolledPastHero) {
-                        HorizontalDivider(
-                            thickness = 0.6.dp,
-                            color = AppColors.BorderSubtle
-                        )
-                    }
                 }
             }
         }

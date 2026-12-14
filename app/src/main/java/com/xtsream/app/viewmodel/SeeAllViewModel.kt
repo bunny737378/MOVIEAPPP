@@ -3,6 +3,7 @@ package com.xtsream.app.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.xtsream.app.ui.components.GridDisplayMode
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MainPageRef
 import com.xtsream.provider.data.MediaCardItem
@@ -44,7 +45,7 @@ data class SeeAllUiState(
     val filters: SearchFilters = SearchFilters(),
     val isLoadingMore: Boolean = false,
     val hasMore: Boolean = false,
-    val isGridView: Boolean = true,
+    val displayMode: GridDisplayMode = GridDisplayMode.GRID_NO_TITLE,
     val nextPage: Int = 2,
     val errorMessage: String? = null
 )
@@ -93,8 +94,8 @@ class SeeAllViewModel : ViewModel() {
         }
     }
 
-    fun toggleLayoutMode() {
-        _uiState.update { it.copy(isGridView = !it.isGridView) }
+    fun toggleLayoutMode(allowListAndTitle: Boolean = true) {
+        _uiState.update { it.copy(displayMode = it.displayMode.next(allowListAndTitle)) }
     }
 
     fun updateTitleFilter(text: String) {

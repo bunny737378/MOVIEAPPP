@@ -1,27 +1,70 @@
 package com.xtsream.app.ui.components
 
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /**
- * Cohesive 24dp geometric cinema icon system matching GridView & BlurOn craftsmanship,
- * avoiding heavy material-icons-extended bloat while keeping crisp strokes & silhouettes.
+ * Cohesive cinema icon system matching the exact user SVG specifications.
  */
 object AppIcons {
 
-    private fun icon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector {
+    private fun icon(
+        name: String,
+        viewport: Float = 24f,
+        block: ImageVector.Builder.() -> Unit
+    ): ImageVector {
         return ImageVector.Builder(
             name = name,
             defaultWidth = 24.dp,
             defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
+            viewportWidth = viewport,
+            viewportHeight = viewport
         ).apply(block).build()
+    }
+
+    private fun ImageVector.Builder.svgFill(d: String, alpha: Float = 1f) {
+        addPath(
+            pathData = PathParser().parsePathString(d).toNodes(),
+            fill = SolidColor(Color.Black),
+            fillAlpha = alpha
+        )
+    }
+
+    private fun ImageVector.Builder.svgStroke(
+        d: String,
+        width: Float = 1.5f,
+        cap: StrokeCap = StrokeCap.Round,
+        join: StrokeJoin = StrokeJoin.Round,
+        fillAlpha: Float = 0f
+    ) {
+        addPath(
+            pathData = PathParser().parsePathString(d).toNodes(),
+            fill = if (fillAlpha > 0f) SolidColor(Color.Black) else null,
+            fillAlpha = fillAlpha,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = width,
+            strokeLineCap = cap,
+            strokeLineJoin = join
+        )
     }
 
     private val strokeInk = SolidColor(Color.Black)
@@ -30,50 +73,14 @@ object AppIcons {
 
     val Home: ImageVector by lazy {
         icon("Home") {
-            path(fill = strokeInk) {
-                moveTo(12f, 2.8f)
-                lineTo(3.2f, 9.9f)
-                curveTo(2.75f, 10.26f, 2.5f, 10.8f, 2.5f, 11.38f)
-                verticalLineTo(19.6f)
-                curveTo(2.5f, 20.65f, 3.35f, 21.5f, 4.4f, 21.5f)
-                horizontalLineTo(9.2f)
-                verticalLineTo(15.2f)
-                curveTo(9.2f, 14.32f, 9.92f, 13.6f, 10.8f, 13.6f)
-                horizontalLineTo(13.2f)
-                curveTo(14.08f, 13.6f, 14.8f, 14.32f, 14.8f, 15.2f)
-                verticalLineTo(21.5f)
-                horizontalLineTo(19.6f)
-                curveTo(20.65f, 21.5f, 21.5f, 20.65f, 21.5f, 19.6f)
-                verticalLineTo(11.38f)
-                curveTo(21.5f, 10.8f, 21.25f, 10.26f, 20.8f, 9.9f)
-                close()
-            }
+            svgFill("m21.55 8.17l-9-6c-.34-.22-.77-.22-1.11 0l-8.99 6c-.28.19-.45.5-.45.83v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-.33-.17-.65-.45-.83M18 18H6v-2h12z")
         }
     }
 
     val HomeOutlined: ImageVector by lazy {
         icon("HomeOutlined") {
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 1.9f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(3.2f, 10.2f)
-                lineTo(12f, 3.2f)
-                lineTo(20.8f, 10.2f)
-                verticalLineTo(19.5f)
-                curveTo(20.8f, 20.33f, 20.13f, 21f, 19.3f, 21f)
-                horizontalLineTo(14.8f)
-                verticalLineTo(15.2f)
-                curveTo(14.8f, 14.43f, 14.17f, 13.8f, 13.4f, 13.8f)
-                horizontalLineTo(10.6f)
-                curveTo(9.83f, 13.8f, 9.2f, 14.43f, 9.2f, 15.2f)
-                verticalLineTo(21f)
-                horizontalLineTo(4.7f)
-                curveTo(3.87f, 21f, 3.2f, 20.33f, 3.2f, 19.5f)
-                close()
-            }
+            svgFill("m21.55 8.17l-9-6c-.34-.22-.77-.22-1.11 0l-8.99 6c-.28.19-.45.5-.45.83v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-.33-.17-.65-.45-.83M4 20V9.54l8-5.33l8 5.33V20z")
+            svgFill("M6 16h12v2H6z")
         }
     }
 
@@ -304,53 +311,15 @@ object AppIcons {
     }
 
     val Bookmarks: ImageVector by lazy {
-        icon("Bookmarks") {
-            path(fill = strokeInk) {
-                moveTo(15f, 5.2f)
-                horizontalLineTo(5.6f)
-                curveTo(4.5f, 5.2f, 3.6f, 6.1f, 3.6f, 7.2f)
-                verticalLineTo(21.8f)
-                lineTo(10.3f, 18.7f)
-                lineTo(17f, 21.8f)
-                verticalLineTo(7.2f)
-                curveTo(17f, 6.1f, 16.1f, 5.2f, 15f, 5.2f)
-                close()
-            }
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(8.5f, 2.4f)
-                horizontalLineTo(18.2f)
-                curveTo(19.3f, 2.4f, 20.2f, 3.3f, 20.2f, 4.4f)
-                verticalLineTo(17.8f)
-            }
+        icon("Bookmarks", viewport = 32f) {
+            svgFill("M26 10H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2V12a2 2 0 0 0-2-2M13 23v-8l7 4ZM6 6h20v2H6zm2-4h16v2H8z")
         }
     }
 
     val BookmarksOutlined: ImageVector by lazy {
-        icon("BookmarksOutlined") {
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(4.2f, 6.8f)
-                curveTo(4.2f, 5.92f, 4.92f, 5.2f, 5.8f, 5.2f)
-                horizontalLineTo(14.6f)
-                curveTo(15.48f, 5.2f, 16.2f, 5.92f, 16.2f, 6.8f)
-                verticalLineTo(21.2f)
-                lineTo(10.2f, 18.2f)
-                lineTo(4.2f, 21.2f)
-                close()
-                moveTo(8.2f, 2.5f)
-                horizontalLineTo(17.8f)
-                curveTo(18.9f, 2.5f, 19.8f, 3.4f, 19.8f, 4.5f)
-                verticalLineTo(17.6f)
-            }
+        icon("BookmarksOutlined", viewport = 32f) {
+            svgFill("M13 15v8l7-4z")
+            svgFill("M26 28H6a2 2 0 0 1-2-2V12a2 2 0 0 1 2-2h20a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2M6 12v14h20V12Zm0-6h20v2H6zm2-4h16v2H8z")
         }
     }
 
@@ -437,28 +406,30 @@ object AppIcons {
 
     val Movie: ImageVector by lazy {
         icon("Movie") {
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 1.85f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(3.5f, 6.2f)
-                curveTo(3.5f, 5.1f, 4.4f, 4.2f, 5.5f, 4.2f)
-                horizontalLineTo(18.5f)
-                curveTo(19.6f, 4.2f, 20.5f, 5.1f, 20.5f, 6.2f)
-                verticalLineTo(17.8f)
-                curveTo(20.5f, 18.9f, 19.6f, 19.8f, 18.5f, 19.8f)
-                horizontalLineTo(5.5f)
-                curveTo(4.4f, 19.8f, 3.5f, 18.9f, 3.5f, 17.8f)
-                close()
-                moveTo(3.5f, 9f)
-                horizontalLineTo(20.5f)
-                moveTo(7.5f, 4.2f)
-                lineTo(9.5f, 9f)
-                moveTo(13.5f, 4.2f)
-                lineTo(15.5f, 9f)
-            }
+            svgFill("M2.67 16c0-2.2 0-3.3.55-4.09a3 3 0 0 1 .72-.72c.78-.55 1.88-.55 4.08-.55h7.96c2.2 0 3.3 0 4.08.55a3 3 0 0 1 .72.72c.55.78.55 1.88.55 4.08s0 3.3-.55 4.08a3 3 0 0 1-.72.72c-.78.55-1.88.55-4.08.55H8.02c-2.2 0-3.3 0-4.08-.55a3 3 0 0 1-.72-.72c-.55-.78-.55-1.88-.55-4.08m.61-7.24c-.24-.92-.36-1.38-.16-1.74c.21-.36.67-.48 1.6-.72l1.42-.37c1.49-.38 2.23-.58 2.64-.17c.4.41.2 1.16-.2 2.64c-.15.52-.22.77-.4.96c-.17.18-.42.26-.93.42l-1.4.45c-.94.3-1.4.46-1.78.25c-.38-.2-.5-.68-.76-1.63z", alpha = 0.2f)
+            svgStroke("M8.02 21.34h7.96c2.2 0 3.3 0 4.08-.55a3 3 0 0 0 .72-.72c.55-.78.55-1.88.55-4.08s0-3.3-.55-4.08a3 3 0 0 0-.72-.72c-.78-.55-1.88-.55-4.08-.55H8.02c-2.2 0-3.3 0-4.08.55a3 3 0 0 0-.72.72c-.55.78-.55 1.88-.55 4.08s0 3.3.55 4.08a3 3 0 0 0 .72.72c.78.55 1.88.55 4.08.55", width = 1.5f)
+            svgFill("M21.05 4.08c.24.92.37 1.38.16 1.74s-.67.48-1.6.72l-1.42.37c-1.49.39-2.23.58-2.63.17c-.41-.41-.2-1.15.2-2.64c.14-.51.21-.77.39-.95c.17-.19.42-.27.93-.43l1.4-.45c.94-.3 1.4-.45 1.78-.25s.5.68.76 1.64z", alpha = 0.2f)
+            svgStroke("m5.63 10.4l13.86-3.7a4 4 0 0 0 1.1-.39c.36-.25.6-.66.64-1.1c.02-.27-.06-.56-.22-1.15a4 4 0 0 0-.38-1.1a1.5 1.5 0 0 0-1.12-.64c-.25-.02-.55.06-1.14.21L4.51 6.25c-.59.16-.88.24-1.1.38c-.36.26-.6.67-.64 1.12c-.02.25.06.55.22 1.14s.24.88.38 1.1c.26.36.67.6 1.12.64c.25.02.55-.06 1.14-.22M9.4 5.02L8.12 9.5m7.77-6.12L14.6 7.85", width = 1.5f)
+        }
+    }
+
+    val Tv: ImageVector by lazy {
+        icon("Tv") {
+            svgStroke("M5.25,6.25 H18.75 A2.5,2.5 0 0 1 21.25,8.75 V16.25 A2.5,2.5 0 0 1 18.75,18.75 H5.25 A2.5,2.5 0 0 1 2.75,16.25 V8.75 A2.5,2.5 0 0 1 5.25,6.25 Z", width = 1.5f)
+            svgStroke("M8.25 2.75L12 6.25l3.75-3.5m-7.5 18.5h7.5", width = 1.5f)
+        }
+    }
+
+    val Anime: ImageVector by lazy {
+        icon("Anime") {
+            svgFill("M17.813 4.653h.854q2.266.08 3.773 1.574Q23.946 7.72 24 9.987v7.36q-.054 2.266-1.56 3.773c-1.506 1.507-2.262 1.524-3.773 1.56H5.333q-2.266-.054-3.773-1.56C.053 19.614.036 18.858 0 17.347v-7.36q.054-2.267 1.56-3.76t3.773-1.574h.774l-1.174-1.12a1.23 1.23 0 0 1-.373-.906q0-.534.373-.907l.027-.027q.4-.373.92-.373t.92.373L9.653 4.44q.107.106.187.213h4.267a.8.8 0 0 1 .16-.213l2.853-2.747q.4-.373.92-.373c.347 0 .662.151.929.4s.391.551.391.907q0 .532-.373.906zM5.333 7.24q-1.12.027-1.88.773q-.76.748-.786 1.894v7.52q.026 1.146.786 1.893t1.88.773h13.334q1.12-.026 1.88-.773t.786-1.893v-7.52q-.026-1.147-.786-1.894t-1.88-.773zM8 11.107q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q0-.56.386-.947q.387-.386.947-.386m8 0q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q.025-.586.4-.96q.373-.373.933-.373")
+        }
+    }
+
+    val Live: ImageVector by lazy {
+        icon("Live") {
+            svgStroke("M5.25,9.25 H18.75 A2.5,2.5 0 0 1 21.25,11.75 V16.25 A2.5,2.5 0 0 1 18.75,18.75 H5.25 A2.5,2.5 0 0 1 2.75,16.25 V11.75 A2.5,2.5 0 0 1 5.25,9.25 Z", width = 1.5f)
+            svgStroke("m11.02 12.3l2.46 1.4q.52.3 0 .6l-2.46 1.4q-.52.3-.52-.3v-2.8q0-.6.52-.3m-3.77 6.45v2.5m9.5-2.5v2.5M10 6.5a3 3 0 0 1 4 0M8 4.27a6 6 0 0 1 8 0", width = 1.5f)
         }
     }
 
@@ -621,21 +592,37 @@ object AppIcons {
     }
 
     val Download: ImageVector by lazy {
-        icon("Download") {
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 2.0f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(12f, 3.8f)
-                verticalLineTo(14.6f)
-                moveTo(7.4f, 10.6f)
-                lineTo(12f, 15.2f)
-                lineTo(16.6f, 10.6f)
-                moveTo(4.5f, 19.2f)
-                horizontalLineTo(19.5f)
-            }
+        icon("Download", viewport = 16f) {
+            svgStroke("m3.25 13.25h9m-8.5-6.5 4 3.5 4-3.5m-4-5v8.5", width = 1.5f)
+        }
+    }
+
+    val Downloaded: ImageVector by lazy {
+        icon("Downloaded", viewport = 16f) {
+            svgStroke("M3.25 11.4v1.05c0 .44.36.8.8.8h7.9c.44 0 .8-.36.8-.8V11.4", width = 1.5f)
+            svgStroke("M4.45 6.85L6.95 9.45L12.05 3.65", width = 1.5f)
+        }
+    }
+
+    val SeeDownloads: ImageVector by lazy {
+        icon("SeeDownloads") {
+            svgFill("M22.24 13.6c0 2.43 0 3.65-.51 4.56a4 4 0 0 1-1.53 1.53c-.91.51-2.13.51-4.56.51H9.76c-3.77 0-5.66 0-6.83-1.17s-1.17-3.06-1.17-6.83V7.5a3.7 3.7 0 0 1 3.7-3.7h.8c.97 0 1.46 0 1.93.11a4 4 0 0 1 .86.32c.43.21.8.53 1.54 1.17c.75.63 1.12.95 1.55 1.16a4 4 0 0 0 .86.32c.47.11.96.11 1.93.11h.7c2.44 0 3.66 0 4.57.52a4 4 0 0 1 1.53 1.53c.51.9.51 2.12.51 4.56", alpha = 0.2f)
+            svgStroke("M4.32 3.93H6.5c.65 0 .97 0 1.28.05a4 4 0 0 1 1.61.63c.26.17.5.4.97.83c.47.44.7.66.97.84a4 4 0 0 0 1.61.63c.3.05.63.05 1.28.05h1.39c2.45 0 3.67 0 4.59.52a4 4 0 0 1 1.51 1.51c.52.92.52 2.14.52 4.6c0 2.44 0 3.66-.52 4.58a4 4 0 0 1-1.51 1.51c-.92.52-2.14.52-4.59.52H9.76c-3.77 0-5.66 0-6.83-1.17s-1.17-3.06-1.17-6.83V6.5a2.56 2.56 0 0 1 2.56-2.56m7.65 6.56v5.83", width = 1.5f)
+            svgStroke("m14.94 14.85l-.14.14c-1.33 1.33-2 2-2.83 2s-1.5-.67-2.83-2L9 14.85", width = 1.5f)
+        }
+    }
+
+    val FilterAdd: ImageVector by lazy {
+        icon("FilterAdd") {
+            svgFill("M7.22 11.8L2.88 7.45c-.37-.38-.56-.57-.7-.8a2 2 0 0 1-.2-.49c-.07-.25-.07-.52-.07-1.05c0-1.23 0-1.84.26-2.3a2 2 0 0 1 .76-.75C3.39 1.8 4 1.8 5.23 1.8h13.62c1.23 0 1.84 0 2.3.26a2 2 0 0 1 .76.75c.25.46.25 1.07.25 2.3c0 .53 0 .8-.06 1.05a2 2 0 0 1-.2.5c-.14.22-.33.41-.7.79l-4.34 4.33c-.58.58-.86.87-1.02 1.24c-.15.36-.15.77-.15 1.6v2.13c0 .76 0 1.13-.13 1.47l-.12.28a4 4 0 0 1-1.05 1.04c-2.32 1.97-3.49 2.95-4.47 2.71a2 2 0 0 1-.72-.33c-.81-.6-.81-2.12-.81-5.17v-2.14c0-.82 0-1.23-.15-1.6c-.16-.36-.45-.65-1.02-1.23", alpha = 0.2f)
+            svgStroke("M22.16 4.66a2.86 2.86 0 0 0-2.85-2.85H4.67a3 3 0 0 0-2.75 2.75v.81a3 3 0 0 0 .79 1.91l.17.18l3.75 3.75c.87.86 1.3 1.3 1.53 1.85s.23 1.16.23 2.39v1.95c0 2.48 0 3.72.56 4.3a2 2 0 0 0 1.3.61c.8.06 1.76-.74 3.65-2.34l.24-.2c.48-.4.71-.6.9-.84a3 3 0 0 0 .6-1.27c.05-.3.05-.6.05-1.23m-1.05-5.8h7.24m-3.62 3.62V7.01", width = 1.5f)
+        }
+    }
+
+    val FilterBase: ImageVector by lazy {
+        icon("FilterBase") {
+            svgFill("M7.22 11.8L2.88 7.45c-.37-.38-.56-.57-.7-.8a2 2 0 0 1-.2-.49c-.07-.25-.07-.52-.07-1.05c0-1.23 0-1.84.26-2.3a2 2 0 0 1 .76-.75C3.39 1.8 4 1.8 5.23 1.8h13.62c1.23 0 1.84 0 2.3.26a2 2 0 0 1 .76.75c.25.46.25 1.07.25 2.3c0 .53 0 .8-.06 1.05a2 2 0 0 1-.2.5c-.14.22-.33.41-.7.79l-4.34 4.33c-.58.58-.86.87-1.02 1.24c-.15.36-.15.77-.15 1.6v2.13c0 .76 0 1.13-.13 1.47l-.12.28a4 4 0 0 1-1.05 1.04c-2.32 1.97-3.49 2.95-4.47 2.71a2 2 0 0 1-.72-.33c-.81-.6-.81-2.12-.81-5.17v-2.14c0-.82 0-1.23-.15-1.6c-.16-.36-.45-.65-1.02-1.23", alpha = 0.2f)
+            svgStroke("M22.16 4.66a2.86 2.86 0 0 0-2.85-2.85H4.67a3 3 0 0 0-2.75 2.75v.81a3 3 0 0 0 .79 1.91l.17.18l3.75 3.75c.87.86 1.3 1.3 1.53 1.85s.23 1.16.23 2.39v1.95c0 2.48 0 3.72.56 4.3a2 2 0 0 0 1.3.61c.8.06 1.76-.74 3.65-2.34l.24-.2c.48-.4.71-.6.9-.84a3 3 0 0 0 .6-1.27c.05-.3.05-.6.05-1.23", width = 1.5f)
         }
     }
 
@@ -819,55 +806,9 @@ object AppIcons {
     }
 
     val ClosedCaption: ImageVector by lazy {
-        icon("ClosedCaption") {
-            path(fill = strokeInk) {
-                moveTo(19f, 4f)
-                horizontalLineTo(5f)
-                curveTo(3.89f, 4f, 3f, 4.9f, 3f, 6f)
-                verticalLineTo(18f)
-                curveTo(3f, 19.1f, 3.89f, 20f, 5f, 20f)
-                horizontalLineTo(19f)
-                curveTo(20.1f, 20f, 21f, 19.1f, 21f, 18f)
-                verticalLineTo(6f)
-                curveTo(21f, 4.9f, 20.1f, 4f, 19f, 4f)
-                close()
-                moveTo(11f, 11f)
-                horizontalLineTo(9.5f)
-                verticalLineTo(10.5f)
-                horizontalLineTo(7.5f)
-                verticalLineTo(13.5f)
-                horizontalLineTo(9.5f)
-                verticalLineTo(13f)
-                horizontalLineTo(11f)
-                verticalLineTo(14f)
-                curveTo(11f, 14.55f, 10.55f, 15f, 10f, 15f)
-                horizontalLineTo(7f)
-                curveTo(6.45f, 15f, 6f, 14.55f, 6f, 14f)
-                verticalLineTo(10f)
-                curveTo(6f, 9.45f, 6.45f, 9f, 7f, 9f)
-                horizontalLineTo(10f)
-                curveTo(10.55f, 9f, 11f, 9.45f, 11f, 10f)
-                verticalLineTo(11f)
-                close()
-                moveTo(18f, 11f)
-                horizontalLineTo(16.5f)
-                verticalLineTo(10.5f)
-                horizontalLineTo(14.5f)
-                verticalLineTo(13.5f)
-                horizontalLineTo(16.5f)
-                verticalLineTo(13f)
-                horizontalLineTo(18f)
-                verticalLineTo(14f)
-                curveTo(18f, 14.55f, 17.55f, 15f, 17f, 15f)
-                horizontalLineTo(14f)
-                curveTo(13.45f, 15f, 13f, 14.55f, 13f, 14f)
-                verticalLineTo(10f)
-                curveTo(13f, 9.45f, 13.45f, 9f, 14f, 9f)
-                horizontalLineTo(17f)
-                curveTo(17.55f, 9f, 18f, 9.45f, 18f, 10f)
-                verticalLineTo(11f)
-                close()
-            }
+        icon("ClosedCaption", viewport = 32f) {
+            svgFill("M19 17h6v2h-6zm-8 0h6v2h-6zm-5 0h3v2H6zm16-4h4v2h-4zm-9 0h7v2h-7zm-7 0h5v2H6z")
+            svgFill("M17.736 30L16 29l4-7h6a1.997 1.997 0 0 0 2-2V8a1.997 1.997 0 0 0-2-2H6a1.997 1.997 0 0 0-2 2v12a1.997 1.997 0 0 0 2 2h9v2H6a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4.835Z")
         }
     }
 
@@ -898,34 +839,25 @@ object AppIcons {
     }
 
     val Tune: ImageVector by lazy {
-        icon("Tune") {
-            path(
-                stroke = strokeInk,
-                strokeLineWidth = 1.95f,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
-            ) {
-                moveTo(3.5f, 6.5f)
-                horizontalLineTo(13.5f)
-                moveTo(17.5f, 6.5f)
-                horizontalLineTo(20.5f)
-                moveTo(15.5f, 4.2f)
-                verticalLineTo(8.8f)
-
-                moveTo(3.5f, 12f)
-                horizontalLineTo(7f)
-                moveTo(11f, 12f)
-                horizontalLineTo(20.5f)
-                moveTo(9f, 9.7f)
-                verticalLineTo(14.3f)
-
-                moveTo(3.5f, 17.5f)
-                horizontalLineTo(12.5f)
-                moveTo(16.5f, 17.5f)
-                horizontalLineTo(20.5f)
-                moveTo(14.5f, 15.2f)
-                verticalLineTo(19.8f)
+        icon("Tune", viewport = 12f) {
+            group(rotate = 45f, pivotX = 6f, pivotY = 6f) {
+                svgStroke("M7,7 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0", width = 1.0f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+                svgStroke("M2,5 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0", width = 1.0f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
+                svgStroke("M3.5.5v1m0 7v3m5-11v3m0 7v1", width = 1.0f)
             }
+        }
+    }
+
+    val Appearance: ImageVector by lazy {
+        icon("Appearance") {
+            svgStroke("M12 2.5c-5.25 0-9.5 4.25-9.5 9.5s4.25 9.5 9.5 9.5c1.5 0 2-1 2-2c0-1.5-1-2-1-3.25c0-1 .75-1.75 2-1.75h2c2.5 0 4.5-2 4.5-4.5c0-4.25-4.25-7.5-9.5-7.5Z", width = 1.5f, cap = StrokeCap.Square, join = StrokeJoin.Miter)
+            svgStroke("M6.5 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0ZM8 7.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0Zm5-1a1 1 0 1 0 2 0a1 1 0 1 0-2 0Zm3.5 3a1 1 0 1 0 2 0a1 1 0 1 0-2 0Z", width = 1.5f, cap = StrokeCap.Square, join = StrokeJoin.Miter, fillAlpha = 1f)
+        }
+    }
+
+    val Theme: ImageVector by lazy {
+        icon("Theme", viewport = 48f) {
+            svgStroke("M18 6a6 6 0 0 0 12 0h5.455L42 15.818l-5.727 4.91V42H11.727V20.727L6 15.818L12.546 6z", width = 4f, cap = StrokeCap.Butt, join = StrokeJoin.Round, fillAlpha = 1f)
         }
     }
 
@@ -1097,19 +1029,7 @@ object AppIcons {
 
     val Star: ImageVector by lazy {
         icon("Star") {
-            path(fill = strokeInk) {
-                moveTo(12f, 2.6f)
-                lineTo(14.8f, 8.4f)
-                lineTo(21.2f, 9.3f)
-                lineTo(16.6f, 13.8f)
-                lineTo(17.7f, 20.2f)
-                lineTo(12f, 17.2f)
-                lineTo(6.3f, 20.2f)
-                lineTo(7.4f, 13.8f)
-                lineTo(2.8f, 9.3f)
-                lineTo(9.2f, 8.4f)
-                close()
-            }
+            svgFill("M21.95 10.605a1.75 1.75 0 0 1-.5.86l-3.3 3.22a.4.4 0 0 0-.08.12a.3.3 0 0 0 0 .14l.78 4.56c.065.336.03.684-.1 1a1.65 1.65 0 0 1-.61.77a1.83 1.83 0 0 1-.92.35h-.13a1.8 1.8 0 0 1-.84-.21l-4.1-2.14a.28.28 0 0 0-.28 0l-4.1 2.15a1.9 1.9 0 0 1-1 .21a1.83 1.83 0 0 1-.93-.35a1.75 1.75 0 0 1-.61-.78a1.8 1.8 0 0 1-.1-1l.78-4.55a.23.23 0 0 0 0-.14a.4.4 0 0 0-.07-.12l-3.3-3.24a1.8 1.8 0 0 1-.49-.85a1.75 1.75 0 0 1 0-1a1.81 1.81 0 0 1 1.49-1.21l4.5-.66a.18.18 0 0 0 .12-.05a.3.3 0 0 0 .09-.11l2.1-4.18c.143-.3.369-.553.65-.73a1.79 1.79 0 0 1 2.57.74l2.08 4.16a.4.4 0 0 0 .1.12a.2.2 0 0 0 .13.05l4.57.66c.332.05.644.192.9.41c.251.217.441.496.55.81c.106.32.124.662.05.99")
         }
     }
 
@@ -1250,3 +1170,39 @@ object AppIcons {
         }
     }
 }
+
+@Composable
+fun FilterActionIcon(
+    activeCount: Int,
+    tint: Color,
+    modifier: Modifier = Modifier
+) {
+    if (activeCount <= 0) {
+        Icon(
+            imageVector = AppIcons.FilterAdd,
+            contentDescription = "Filter",
+            tint = tint,
+            modifier = modifier
+        )
+    } else {
+        Box(modifier = modifier, contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = AppIcons.FilterBase,
+                contentDescription = "Filters ($activeCount)",
+                tint = tint,
+                modifier = Modifier.fillMaxSize()
+            )
+            Text(
+                text = if (activeCount > 9) "9+" else activeCount.toString(),
+                color = tint,
+                fontSize = if (activeCount > 9) 8.5.sp else 10.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 10.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .offset(x = 1.dp, y = 1.dp)
+            )
+        }
+    }
+}
+

@@ -55,7 +55,6 @@ fun AppBottomBar(
             .testTag("app_bottom_bar")
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            HorizontalDivider(thickness = 0.6.dp, color = AppColors.BorderSubtle)
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -143,8 +142,7 @@ fun ProviderPickerSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(6.dp))
-            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+            Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn(
                 modifier = Modifier.heightIn(max = 400.dp),

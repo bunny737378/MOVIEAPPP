@@ -10,9 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
@@ -27,10 +25,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,17 +45,26 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AutoFitSingleLineText
+import com.xtsream.app.ui.components.GlassBackdropBox
+import com.xtsream.app.ui.components.GlassBlurState
 import com.xtsream.app.ui.components.M3InlineSpinner
+import com.xtsream.app.ui.components.NotchedEpisodeThumbnail
 import com.xtsream.app.ui.components.buildCoilRequest
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.viewmodel.StreamSheetState
 import com.xtsream.provider.data.MetaActorItem
+import com.xtsream.provider.data.MetaEpisodeItem
 import com.xtsream.provider.data.MetaUiData
 import com.xtsream.provider.data.StreamServerItem
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import kotlin.math.roundToInt
 
 /**
@@ -203,11 +208,6 @@ internal fun HardDockedPanel(
                             )
                         }
                     }
-
-                    HorizontalDivider(
-                        thickness = 0.75.dp,
-                        color = AppColors.Divider
-                    )
                 }
 
                 Box(
@@ -220,6 +220,259 @@ internal fun HardDockedPanel(
                         ) {}
                 ) {
                     content()
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Narrow, centered frosted floating dialog for selecting >50 episode ranges.
+ */
+@Composable
+internal fun FrostedRangeDialog(
+    totalEpisodes: Int,
+    chunkCount: Int,
+    chunkSize: Int,
+    selectedRangeIndex: Int,
+    glassState: GlassBlurState,
+    blurRadiusDp: Float,
+    onSelectRange: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val rangeLabels = remember(chunkCount, totalEpisodes, chunkSize) {
+        (0 until chunkCount).map { idx ->
+            val start = idx * chunkSize + 1
+            val end = minOf((idx + 1) * chunkSize, totalEpisodes)
+            idx to formatRangeLabel(start, end)
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        GlassBackdropBox(
+            glassState = glassState,
+            blurRadiusDp = blurRadiusDp,
+            shape = RoundedCornerShape(16.dp),
+            tintColor = AppColors.NavBarBg.copy(alpha = 0.80f),
+            borderColor = null,
+            modifier = Modifier
+                .widthIn(min = 200.dp, max = 250.dp)
+                .heightIn(max = 380.dp)
+                .testTag("meta_frosted_range_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Episode Range",
+                        color = AppColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Close,
+                            contentDescription = "Close",
+                            tint = AppColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rangeLabels.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            rowItems.forEach { (chunkIdx, label) ->
+                                val selected = chunkIdx == selectedRangeIndex
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(36.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (selected) AppColors.Primary else AppColors.SurfaceCard.copy(alpha = 0.72f))
+                                        .clickable { onSelectRange(chunkIdx) }
+                                        .testTag("meta_range_option_$chunkIdx"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) AppColors.OnPrimary else AppColors.TextPrimary,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Frosted floating modal shown when user holds an episode for ~1 second.
+ */
+@Composable
+internal fun EpisodeHoldPreviewDialog(
+    episode: MetaEpisodeItem,
+    fallbackPoster: String?,
+    headers: Map<String, String>,
+    isDownloaded: Boolean,
+    glassState: GlassBlurState,
+    blurRadiusDp: Float,
+    onPlay: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val thumb = episode.posterUrl ?: fallbackPoster
+    val airDate = remember(episode.airDateMs) {
+        episode.airDateMs?.takeIf { it > 0L }?.let { ms ->
+            runCatching { SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(ms)) }.getOrNull()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        GlassBackdropBox(
+            glassState = glassState,
+            blurRadiusDp = blurRadiusDp,
+            shape = RoundedCornerShape(18.dp),
+            tintColor = AppColors.NavBarBg.copy(alpha = 0.84f),
+            borderColor = null,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp)
+                .testTag("meta_episode_hold_preview_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                NotchedEpisodeThumbnail(
+                    imageUrl = thumb,
+                    headers = headers,
+                    episodeNumber = episode.number,
+                    score = episode.score,
+                    hasSub = episode.hasSub,
+                    hasDub = episode.hasDub,
+                    isDownloaded = isDownloaded,
+                    badgeScale = 1.18f,
+                    notchBgColor = AppColors.Surface,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = if (episode.number != null && !episode.title.startsWith("Episode", ignoreCase = true)) {
+                        "${episode.number}. ${episode.title}"
+                    } else {
+                        episode.title
+                    },
+                    color = AppColors.TextPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    lineHeight = 21.sp
+                )
+
+                val metaLine = listOfNotNull(
+                    episode.season?.takeIf { it > 0 }?.let { "Season $it" },
+                    episode.runTime?.takeIf { it > 0 }?.let { "${it}m" },
+                    airDate
+                ).joinToString(" · ")
+                if (metaLine.isNotBlank()) {
+                    Text(
+                        text = metaLine,
+                        color = AppColors.TextMuted,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+
+                if (!episode.description.isNullOrBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 200.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = episode.description.orEmpty(),
+                            color = AppColors.TextSecondary,
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AppColors.SurfaceCard)
+                            .clickable { onDismiss() }
+                            .padding(horizontal = 14.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = "Close",
+                            color = AppColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AppColors.Primary)
+                            .clickable {
+                                onDismiss()
+                                onPlay()
+                            }
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(AppIcons.Play, contentDescription = null, tint = AppColors.OnPrimary, modifier = Modifier.size(14.dp))
+                        Text(
+                            text = "Play",
+                            color = AppColors.OnPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -241,7 +494,6 @@ internal fun DescriptionPanelBody(
             .padding(horizontal = 20.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
-        // Editorial Poster + Title Header Card
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -338,7 +590,6 @@ internal fun DescriptionPanelBody(
             }
         }
 
-        // Classic Tonal Synopsis Box
         if (meta.plot.isNotBlank()) {
             Column(
                 modifier = Modifier
@@ -364,7 +615,6 @@ internal fun DescriptionPanelBody(
             }
         }
 
-        // Details Specification Table
         if (detailRows.isNotEmpty()) {
             Column(
                 modifier = Modifier
@@ -373,11 +623,11 @@ internal fun DescriptionPanelBody(
                     .background(AppColors.SurfaceCard)
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
-                detailRows.forEachIndexed { index, (label, value) ->
+                detailRows.forEach { (label, value) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 10.dp),
+                            .padding(vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.Top
                     ) {
@@ -397,9 +647,6 @@ internal fun DescriptionPanelBody(
                             textAlign = TextAlign.End,
                             modifier = Modifier.weight(1f)
                         )
-                    }
-                    if (index < detailRows.lastIndex) {
-                        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
                     }
                 }
             }
@@ -430,113 +677,6 @@ internal fun DescriptionPanelBody(
 }
 
 @Composable
-internal fun RangeGridPanelBody(
-    totalEpisodes: Int,
-    chunkCount: Int,
-    chunkSize: Int,
-    selectedRangeIndex: Int,
-    onSelectRange: (Int) -> Unit
-) {
-    val rangeLabels = remember(chunkCount, totalEpisodes, chunkSize) {
-        (0 until chunkCount).map { idx ->
-            val start = idx * chunkSize + 1
-            val end = minOf((idx + 1) * chunkSize, totalEpisodes)
-            idx to formatRangeLabel(start, end)
-        }
-    }
-    val gridRows = remember(rangeLabels) { rangeLabels.chunked(3) }
-
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        items(gridRows.size, key = { "range_grid_$it" }) { rowIdx ->
-            val rowItems = gridRows[rowIdx]
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                rowItems.forEach { (chunkIdx, label) ->
-                    val selected = chunkIdx == selectedRangeIndex
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
-                            .clickable { onSelectRange(chunkIdx) }
-                            .testTag("meta_range_option_$chunkIdx"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = label,
-                            color = if (selected) AppColors.OnPrimary else AppColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-                repeat(3 - rowItems.size) {
-                    Spacer(modifier = Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun MinimizedStreamFloatingBox(
-    streamState: StreamSheetState,
-    onExpand: () -> Unit
-) {
-    val countText = when {
-        streamState.isLoading && streamState.servers.isEmpty() -> "Loading..."
-        streamState.isLoading -> "${streamState.servers.size} found..."
-        streamState.servers.isNotEmpty() -> "${streamState.servers.size} ${if (streamState.servers.size == 1) "server" else "servers"}"
-        else -> "0 servers"
-    }
-
-    Row(
-        modifier = Modifier
-            .width(138.dp)
-            .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(AppColors.SurfaceElevated)
-            .clickable { onExpand() }
-            .padding(horizontal = 12.dp, vertical = 9.dp)
-            .testTag("meta_minimized_servers_box"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = streamState.barLabel.ifBlank { "Servers" },
-                color = AppColors.Primary,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = countText,
-                color = AppColors.TextSecondary,
-                fontSize = 11.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-        Icon(
-            imageVector = AppIcons.ChevronUp,
-            contentDescription = "Expand servers",
-            tint = AppColors.Primary,
-            modifier = Modifier.size(18.dp)
-        )
-    }
-}
-
-@Composable
 internal fun StreamServersPanelBody(
     streamState: StreamSheetState,
     onSelectServer: (StreamServerItem) -> Unit,
@@ -557,7 +697,6 @@ internal fun StreamServersPanelBody(
             .distinctBy { it.lowercase() }
     }
 
-    // Filter rule: servers missing a quality or audio tag are ALWAYS retained
     val filteredServers = remember(streamState.servers, selectedQuality, selectedAudio) {
         streamState.servers.filter { srv ->
             val qOk = selectedQuality == null ||
@@ -571,7 +710,6 @@ internal fun StreamServersPanelBody(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        // Half-circle pill filters directly below header divider
         if (streamState.servers.isNotEmpty() && (availableQualities.isNotEmpty() || availableAudioTags.isNotEmpty())) {
             Row(
                 modifier = Modifier
@@ -600,7 +738,6 @@ internal fun StreamServersPanelBody(
                     )
                 }
             }
-            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
         }
 
         when {
@@ -672,13 +809,6 @@ internal fun StreamServersPanelBody(
                             isSelected = isSelected,
                             onClick = { onSelectServer(server) }
                         )
-                        if (idx < filteredServers.lastIndex) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(horizontal = 18.dp),
-                                thickness = 0.5.dp,
-                                color = AppColors.Divider
-                            )
-                        }
                     }
                 }
             }
@@ -771,11 +901,6 @@ private fun ServerFilterDropdownPill(
     }
 }
 
-/**
- * Plain borderless 2-line server row with half-circle pill badges:
- * - Line 1: Single-line auto-fitting server name
- * - Line 2: Half-circle Quality, Type, CC, Sub/Dub pills + optional size info
- */
 @Composable
 private fun StreamServerRow(
     server: StreamServerItem,

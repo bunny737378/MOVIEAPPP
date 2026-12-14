@@ -7,6 +7,12 @@ import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -45,6 +52,8 @@ fun XtreamVideoPlayer(
     servers: List<PlayerServerEntry>,
     glassContainer: PlayerGlassContainer,
     subtitleStyle: PlayerSubtitleStyle = PlayerSubtitleStyle(),
+    audioServerFilter: String? = null,
+    onAudioServerFilterChange: (String?) -> Unit = {},
     surfaceModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
     onFullscreenChange: (Boolean) -> Unit,
@@ -116,15 +125,21 @@ fun XtreamVideoPlayer(
         val current = activity?.window?.attributes?.screenBrightness ?: -1f
         if (current in 0.01f..1.0f) current else 0.5f
     }
-    val initialVolume = remember(audioManager) {
+    val initialVolume = remember(audioManager, state.audioBoostFraction) {
         val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
         val curVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-        (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+        val sysFrac = (curVol.toFloat() / maxVol.toFloat()).coerceIn(0f, 1f)
+        if (sysFrac >= 0.99f && state.audioBoostFraction > 0.01f) {
+            1f + state.audioBoostFraction
+        } else {
+            sysFrac
+        }
     }
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .clipToBounds()
             .background(Color.Black)
     ) {
         PlayerSurface(
@@ -132,13 +147,16 @@ fun XtreamVideoPlayer(
             backendMode = state.backendMode,
             resizeMode = state.resizeMode,
             subtitleStyle = subtitleStyle,
+            isFullscreen = isFullscreen,
             subtitlesEnabled = state.subtitlesEnabled,
             ffmpegSubtitleText = state.activeFfmpegSubText,
             isPlaying = state.isPlaying,
             onAttachFfmpegSurface = engine::attachFfmpegSurface,
             onFfmpegSurfaceChanged = engine::onFfmpegSurfaceChanged,
             onDetachFfmpegSurface = engine::detachFfmpegSurface,
-            modifier = surfaceModifier.fillMaxSize()
+            modifier = surfaceModifier
+                .fillMaxSize()
+                .clipToBounds()
         )
 
         PlayerInteractiveLayer(
@@ -158,10 +176,17 @@ fun XtreamVideoPlayer(
                     act.window.attributes = lp
                 }
             },
-            onVolumeChange = { frac ->
+            onVolumeChange = { totalFrac ->
+                val clamped = totalFrac.coerceIn(0f, 2f)
                 val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-                val target = kotlin.math.round(frac.coerceIn(0f, 1f) * maxVol).toInt().coerceIn(0, maxVol)
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                if (clamped <= 1f) {
+                    val target = kotlin.math.round(clamped * maxVol).toInt().coerceIn(0, maxVol)
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
+                    engine.setAudioBoost(0f)
+                } else {
+                    audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxVol, 0)
+                    engine.setAudioBoost((clamped - 1f).coerceIn(0f, 1f))
+                }
             },
             onBackClick = {
                 if (isFullscreen) {
@@ -189,40 +214,65 @@ fun XtreamVideoPlayer(
             onOpenServers = { activeDrawer = ActivePlayerDrawer.Servers }
         )
 
-        if (isFullscreen) {
-            when (activeDrawer) {
-                ActivePlayerDrawer.Adjust -> {
-                    PlayerLandscapeAdjustDrawer(
-                        state = state,
-                        glassContainer = glassContainer,
-                        onSelectVideoTrack = { engine.selectVideoTrack(it) },
-                        onSelectAudioTrack = { engine.selectAudioTrack(it) },
-                        onSelectSubtitleTrack = { engine.selectSubtitleTrack(it) },
-                        onSelectSpeed = { engine.setPlaybackSpeed(it) },
-                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                    )
-                }
+        // Landscape Drawer Scrim
+        AnimatedVisibility(
+            visible = isFullscreen && activeDrawer != ActivePlayerDrawer.None,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.36f))
+            )
+        }
 
-                ActivePlayerDrawer.Episodes -> {
-                    PlayerLandscapeEpisodesDrawer(
-                        episodes = episodes,
-                        glassContainer = glassContainer,
-                        onSelectEpisode = onSelectEpisode,
-                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                    )
-                }
+        AnimatedVisibility(
+            visible = isFullscreen && activeDrawer == ActivePlayerDrawer.Adjust,
+            enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(170)),
+            exit = slideOutHorizontally(tween(180)) { it } + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerLandscapeAdjustDrawer(
+                state = state,
+                glassContainer = glassContainer,
+                onSelectVideoTrack = { engine.selectVideoTrack(it) },
+                onSelectAudioTrack = { engine.selectAudioTrack(it) },
+                onSelectSubtitleTrack = { engine.selectSubtitleTrack(it) },
+                onSelectSpeed = { engine.setPlaybackSpeed(it) },
+                onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+            )
+        }
 
-                ActivePlayerDrawer.Servers -> {
-                    PlayerLandscapeServersDrawer(
-                        servers = servers,
-                        glassContainer = glassContainer,
-                        onSelectServer = onSelectServer,
-                        onDismiss = { activeDrawer = ActivePlayerDrawer.None }
-                    )
-                }
+        AnimatedVisibility(
+            visible = isFullscreen && activeDrawer == ActivePlayerDrawer.Episodes,
+            enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(170)),
+            exit = slideOutHorizontally(tween(180)) { it } + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerLandscapeEpisodesDrawer(
+                episodes = episodes,
+                glassContainer = glassContainer,
+                onSelectEpisode = onSelectEpisode,
+                onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+            )
+        }
 
-                ActivePlayerDrawer.None -> Unit
-            }
+        AnimatedVisibility(
+            visible = isFullscreen && activeDrawer == ActivePlayerDrawer.Servers,
+            enter = slideInHorizontally(tween(210)) { it } + fadeIn(tween(170)),
+            exit = slideOutHorizontally(tween(180)) { it } + fadeOut(tween(140)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            PlayerLandscapeServersDrawer(
+                servers = servers,
+                audioFilter = audioServerFilter,
+                onAudioFilterChange = onAudioServerFilterChange,
+                glassContainer = glassContainer,
+                onSelectServer = onSelectServer,
+                onDismiss = { activeDrawer = ActivePlayerDrawer.None }
+            )
         }
     }
 }

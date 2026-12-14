@@ -425,7 +425,7 @@ fun ProvidersScreen(
         }
 
         if (engineMode == ProviderEngineMode.CloudStream && isUniversalSearchOpen && universalSearchQuery.isNotBlank()) {
-            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+            Spacer(modifier = Modifier.height(4.dp))
 
             if (isPreloadingRepos || loadingRepos.isNotEmpty()) {
                 Row(
@@ -541,7 +541,7 @@ fun ProvidersScreen(
                     onClick = { csActiveTab = 1 }
                 )
             }
-            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+            Spacer(modifier = Modifier.height(6.dp))
 
             if (csActiveTab == 0) {
                 if (repositories.isEmpty()) {
@@ -738,7 +738,7 @@ fun ProvidersScreen(
                 }
             }
 
-            HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+            Spacer(modifier = Modifier.height(4.dp))
 
             if (filteredStremioAddons.isEmpty()) {
                 Box(

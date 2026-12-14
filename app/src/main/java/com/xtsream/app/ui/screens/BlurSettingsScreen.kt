@@ -107,8 +107,6 @@ fun BlurSettingsScreen(
             }
         }
 
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
-
         Column(
             modifier = Modifier
                 .fillMaxSize()

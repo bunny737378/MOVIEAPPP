@@ -347,12 +347,15 @@ class XtreamDownloadService : Service() {
                 }
             }
 
+            val extractedDurationMs = extractLocalVideoDurationMs(targetFile.absolutePath)
+            val finalBytes = targetFile.length()
             DownloadStore.updateItem(item.id, persistToDisk = true) {
                 it.copy(
                     status = DownloadStatus.COMPLETED,
                     progress = 1f,
-                    downloadedBytes = targetFile.length(),
-                    totalBytes = targetFile.length(),
+                    downloadedBytes = finalBytes,
+                    totalBytes = finalBytes,
+                    durationMs = extractedDurationMs,
                     speedBytesPerSec = 0L,
                     localMediaPath = targetFile.absolutePath,
                     subtitles = savedSubtitles,
@@ -549,6 +552,7 @@ class XtreamDownloadService : Service() {
                 totalBytes = finalSize,
                 completedSegments = totalSegments,
                 totalSegments = totalSegments,
+                durationMs = videoPlaylist.totalDurationMs,
                 speedBytesPerSec = 0L,
                 localMediaPath = entryPlaylistFile.absolutePath,
                 subtitles = savedSubtitles,
@@ -728,6 +732,19 @@ class XtreamDownloadService : Service() {
     private fun calculateDirBytes(dir: File): Long {
         if (!dir.exists()) return 0L
         return dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+    }
+
+    private fun extractLocalVideoDurationMs(path: String): Long {
+        val retriever = android.media.MediaMetadataRetriever()
+        return runCatching {
+            retriever.setDataSource(path)
+            retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull()
+                ?.coerceAtLeast(0L)
+                ?: 0L
+        }.getOrDefault(0L).also {
+            runCatching { retriever.release() }
+        }
     }
 
     private fun ensureChannel() {

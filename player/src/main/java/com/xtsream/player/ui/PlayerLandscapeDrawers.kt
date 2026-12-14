@@ -1,6 +1,7 @@
 package com.xtsream.player.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -22,15 +23,19 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CornerSize
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,9 +48,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -93,13 +106,32 @@ internal fun PlayerLandscapeAdjustDrawer(
     val accent = MaterialTheme.colorScheme.secondary
     var submenu by remember { mutableStateOf(AdjustSubmenu.Root) }
 
-    val currentQualityLabel = remember(state.selectedVideoTrackId, state.videoTracks, state.activeSource?.qualityLabel) {
-        state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label
-            ?: state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-            ?: "Auto"
+    val hasMultiQuality = state.videoTracks.size > 1
+    val hasMultiAudio = state.audioTracks.size > 1
+    val hasSubtitles = state.subtitleTracks.isNotEmpty()
+    val hasMultiSubtitles = state.subtitleTracks.size > 1
+
+    val currentQualityLabel = remember(
+        state.selectedVideoTrackId,
+        state.videoTracks,
+        state.activeSource?.qualityLabel,
+        state.videoHeight
+    ) {
+        when {
+            state.selectedVideoTrackId != null ->
+                state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label ?: "Original"
+            hasMultiQuality -> "Auto"
+            state.videoTracks.size == 1 -> state.videoTracks.first().label
+            !state.activeSource?.qualityLabel.isNullOrBlank() -> state.activeSource!!.qualityLabel
+            state.videoHeight > 0 -> "${state.videoHeight}p"
+            else -> "Original"
+        }
     }
-    val currentAudioLabel = remember(state.selectedAudioTrackId, state.audioTracks) {
-        state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label ?: "Default"
+    val currentAudioLabel = remember(state.selectedAudioTrackId, state.audioTracks, state.activeSource?.audioTag) {
+        state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label
+            ?: state.audioTracks.firstOrNull()?.label
+            ?: state.activeSource?.audioTag?.takeIf { it.isNotBlank() }
+            ?: "Default"
     }
     val currentCaptionLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
         if (!state.subtitlesEnabled || state.selectedSubtitleTrackId == null) "Off"
@@ -110,7 +142,6 @@ internal fun PlayerLandscapeAdjustDrawer(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
@@ -118,10 +149,13 @@ internal fun PlayerLandscapeAdjustDrawer(
         contentAlignment = Alignment.CenterEnd
     ) {
         val drawerWidth = (maxWidth * 0.36f).coerceIn(270.dp, 340.dp)
+        val maxContentHeight = (maxHeight * 0.78f).coerceAtLeast(180.dp)
+
         glassContainer(
             Modifier
                 .width(drawerWidth)
-                .fillMaxHeight()
+                .wrapContentHeight()
+                .animateContentSize(animationSpec = tween(180))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -129,14 +163,13 @@ internal fun PlayerLandscapeAdjustDrawer(
                 .testTag("player_landscape_adjust_drawer"),
             DrawerDockedShape
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 DrawerHeader(
                     title = submenu.title,
                     showBack = submenu != AdjustSubmenu.Root,
                     onBack = { submenu = AdjustSubmenu.Root },
                     onClose = onDismiss
                 )
-                HorizontalDivider(thickness = 0.6.dp, color = Color.White.copy(alpha = 0.14f))
 
                 AnimatedContent(
                     targetState = submenu,
@@ -150,72 +183,84 @@ internal fun PlayerLandscapeAdjustDrawer(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .wrapContentHeight(),
                     label = "adjust_drawer_submenu"
                 ) { page ->
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = maxContentHeight)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         when (page) {
                             AdjustSubmenu.Root -> {
-                                item(key = "adj_quality") {
-                                    AdjustRootRow(
-                                        icon = PlayerIcons.Quality,
-                                        label = "Quality",
-                                        value = currentQualityLabel,
-                                        onClick = { submenu = AdjustSubmenu.Quality }
-                                    )
-                                }
-                                item(key = "adj_audio") {
-                                    AdjustRootRow(
-                                        icon = PlayerIcons.Audio,
-                                        label = "Audio",
-                                        value = currentAudioLabel,
-                                        onClick = { submenu = AdjustSubmenu.Audio }
-                                    )
-                                }
-                                item(key = "adj_caption") {
+                                AdjustRootRow(
+                                    icon = PlayerIcons.Quality,
+                                    label = "Quality",
+                                    value = currentQualityLabel,
+                                    showChevron = hasMultiQuality,
+                                    enabled = hasMultiQuality,
+                                    onClick = { submenu = AdjustSubmenu.Quality }
+                                )
+                                AdjustRootRow(
+                                    icon = PlayerIcons.Audio,
+                                    label = "Audio",
+                                    value = currentAudioLabel,
+                                    showChevron = hasMultiAudio,
+                                    enabled = hasMultiAudio,
+                                    onClick = { submenu = AdjustSubmenu.Audio }
+                                )
+                                if (hasSubtitles) {
                                     AdjustRootRow(
                                         icon = PlayerIcons.SubtitlesOn,
                                         label = "Caption",
                                         value = currentCaptionLabel,
-                                        onClick = { submenu = AdjustSubmenu.Caption }
-                                    )
-                                }
-                                item(key = "adj_speed") {
-                                    AdjustRootRow(
-                                        icon = PlayerIcons.Speed,
-                                        label = "Speed",
-                                        value = currentSpeedLabel,
-                                        onClick = { submenu = AdjustSubmenu.Speed }
-                                    )
-                                }
-                                item(key = "adj_engine") {
-                                    Text(
-                                        text = "Decoder: ${state.backendMode.label}",
-                                        color = Color.White.copy(alpha = 0.56f),
-                                        fontSize = 11.sp,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-
-                            AdjustSubmenu.Quality -> {
-                                item(key = "q_auto") {
-                                    AdjustOptionRow(
-                                        title = "Auto",
-                                        subtitle = "Adaptive resolution",
-                                        selected = state.selectedVideoTrackId == null,
-                                        accent = accent,
+                                        showChevron = hasMultiSubtitles,
+                                        enabled = true,
                                         onClick = {
-                                            onSelectVideoTrack(null)
-                                            onDismiss()
+                                            if (hasMultiSubtitles) {
+                                                submenu = AdjustSubmenu.Caption
+                                            } else {
+                                                val single = state.subtitleTracks.first()
+                                                if (state.subtitlesEnabled && state.selectedSubtitleTrackId != null) {
+                                                    onSelectSubtitleTrack(null)
+                                                } else {
+                                                    onSelectSubtitleTrack(single.id)
+                                                }
+                                            }
                                         }
                                     )
                                 }
-                                items(state.videoTracks, key = { it.id }) { track ->
+                                AdjustRootRow(
+                                    icon = PlayerIcons.Speed,
+                                    label = "Speed",
+                                    value = currentSpeedLabel,
+                                    showChevron = true,
+                                    enabled = true,
+                                    onClick = { submenu = AdjustSubmenu.Speed }
+                                )
+                                Text(
+                                    text = "Decoder: ${state.backendMode.label}",
+                                    color = Color.White.copy(alpha = 0.56f),
+                                    fontSize = 11.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            AdjustSubmenu.Quality -> {
+                                AdjustOptionRow(
+                                    title = "Auto",
+                                    subtitle = "Adaptive resolution",
+                                    selected = state.selectedVideoTrackId == null,
+                                    accent = accent,
+                                    onClick = {
+                                        onSelectVideoTrack(null)
+                                        onDismiss()
+                                    }
+                                )
+                                state.videoTracks.forEach { track ->
                                     AdjustOptionRow(
                                         title = track.label,
                                         subtitle = track.detail,
@@ -230,46 +275,32 @@ internal fun PlayerLandscapeAdjustDrawer(
                             }
 
                             AdjustSubmenu.Audio -> {
-                                if (state.audioTracks.isEmpty()) {
-                                    item(key = "aud_def") {
-                                        AdjustOptionRow(
-                                            title = "Default Audio",
-                                            subtitle = null,
-                                            selected = true,
-                                            accent = accent,
-                                            onClick = { onDismiss() }
-                                        )
-                                    }
-                                } else {
-                                    items(state.audioTracks, key = { it.id }) { track ->
-                                        AdjustOptionRow(
-                                            title = track.label,
-                                            subtitle = track.detail,
-                                            selected = track.id == state.selectedAudioTrackId,
-                                            accent = accent,
-                                            onClick = {
-                                                onSelectAudioTrack(track.id)
-                                                onDismiss()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            AdjustSubmenu.Caption -> {
-                                item(key = "cap_off") {
+                                state.audioTracks.forEach { track ->
                                     AdjustOptionRow(
-                                        title = "Off",
-                                        subtitle = "Hide subtitles",
-                                        selected = !state.subtitlesEnabled || state.selectedSubtitleTrackId == null,
+                                        title = track.label,
+                                        subtitle = track.detail,
+                                        selected = track.id == state.selectedAudioTrackId,
                                         accent = accent,
                                         onClick = {
-                                            onSelectSubtitleTrack(null)
+                                            onSelectAudioTrack(track.id)
                                             onDismiss()
                                         }
                                     )
                                 }
-                                items(state.subtitleTracks, key = { it.id }) { track ->
+                            }
+
+                            AdjustSubmenu.Caption -> {
+                                AdjustOptionRow(
+                                    title = "Off",
+                                    subtitle = "Hide subtitles",
+                                    selected = !state.subtitlesEnabled || state.selectedSubtitleTrackId == null,
+                                    accent = accent,
+                                    onClick = {
+                                        onSelectSubtitleTrack(null)
+                                        onDismiss()
+                                    }
+                                )
+                                state.subtitleTracks.forEach { track ->
                                     AdjustOptionRow(
                                         title = track.label,
                                         subtitle = track.detail,
@@ -284,7 +315,7 @@ internal fun PlayerLandscapeAdjustDrawer(
                             }
 
                             AdjustSubmenu.Speed -> {
-                                items(PLAYER_SPEED_PRESETS, key = { "spd_$it" }) { spd ->
+                                PLAYER_SPEED_PRESETS.forEach { spd ->
                                     val selected = kotlin.math.abs(state.playbackSpeed - spd) < 0.02f
                                     val title = if (spd == 1.0f) "Normal (1.0x)" else "${formatSpeedLabel(spd)}x"
                                     AdjustOptionRow(
@@ -333,14 +364,13 @@ internal fun PlayerLandscapeEpisodesDrawer(
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onDismiss() },
         contentAlignment = Alignment.CenterEnd
     ) {
-        val drawerWidth = (maxWidth * 0.36f).coerceIn(270.dp, 340.dp)
+        val drawerWidth = (maxWidth * 0.42f).coerceIn(310.dp, 400.dp)
         glassContainer(
             Modifier
                 .width(drawerWidth)
@@ -357,12 +387,11 @@ internal fun PlayerLandscapeEpisodesDrawer(
                     title = "Episodes (${filteredEpisodes.size})",
                     onClose = onDismiss
                 )
-                HorizontalDivider(thickness = 0.6.dp, color = Color.White.copy(alpha = 0.14f))
 
                 if (distinctSeasons.size > 1) {
                     LazyRow(
                         modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         items(distinctSeasons, key = { "player_season_$it" }) { sNum ->
@@ -388,7 +417,6 @@ internal fun PlayerLandscapeEpisodesDrawer(
                             }
                         }
                     }
-                    HorizontalDivider(thickness = 0.6.dp, color = Color.White.copy(alpha = 0.10f))
                 }
 
                 LazyColumn(
@@ -396,7 +424,7 @@ internal fun PlayerLandscapeEpisodesDrawer(
                         .fillMaxWidth()
                         .weight(1f),
                     contentPadding = PaddingValues(10.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(filteredEpisodes, key = { it.key }) { ep ->
                         Row(
@@ -411,60 +439,27 @@ internal fun PlayerLandscapeEpisodesDrawer(
                                     onSelectEpisode(ep)
                                     onDismiss()
                                 }
-                                .padding(8.dp),
+                                .padding(6.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(86.dp)
-                                    .height(50.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFF1F1F26)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (!ep.thumbnailUrl.isNullOrBlank()) {
-                                    val req = remember(ep.thumbnailUrl, ep.thumbnailHeaders) {
-                                        ImageRequest.Builder(context)
-                                            .data(ep.thumbnailUrl)
-                                            .crossfade(true)
-                                            .apply {
-                                                if (ep.thumbnailHeaders.isNotEmpty()) {
-                                                    val nh = NetworkHeaders.Builder().apply {
-                                                        ep.thumbnailHeaders.forEach { (k, v) ->
-                                                            if (k.isNotBlank() && v.isNotBlank()) set(k, v)
-                                                        }
-                                                    }.build()
-                                                    httpHeaders(nh)
-                                                }
-                                            }
-                                            .build()
-                                    }
-                                    AsyncImage(
-                                        model = req,
-                                        contentDescription = ep.title,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                }
-                                val numLabel = ep.number?.let { "E$it" } ?: "EP"
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.BottomStart)
-                                        .background(Color.Black.copy(alpha = 0.72f), RoundedCornerShape(topEnd = 6.dp))
-                                        .padding(horizontal = 5.dp, vertical = 1.dp)
-                                ) {
-                                    Text(
-                                        text = numLabel,
-                                        color = Color.White,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
+                            // Large Meta-style Notched Episode Thumbnail
+                            PlayerNotchedEpisodeThumb(
+                                thumbnailUrl = ep.thumbnailUrl,
+                                headers = ep.thumbnailHeaders,
+                                episodeNumber = ep.number,
+                                score = ep.score,
+                                hasSub = ep.hasSub,
+                                hasDub = ep.hasDub,
+                                contentDescription = ep.title,
+                                context = context
+                            )
 
                             Spacer(modifier = Modifier.width(10.dp))
 
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
                                 val display = if (ep.number != null && !ep.title.startsWith("Episode", ignoreCase = true)) {
                                     "${ep.number}. ${ep.title}"
                                 } else {
@@ -489,7 +484,7 @@ internal fun PlayerLandscapeEpisodesDrawer(
                                 } else if (!ep.subtitle.isNullOrBlank()) {
                                     Text(
                                         text = ep.subtitle,
-                                        color = Color.White.copy(alpha = 0.62f),
+                                        color = Color.White.copy(alpha = 0.64f),
                                         fontSize = 10.5.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -504,26 +499,229 @@ internal fun PlayerLandscapeEpisodesDrawer(
     }
 }
 
+private val PlayerStarIcon: ImageVector by lazy {
+    ImageVector.Builder("ep_star", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = PathParser()
+                .parsePathString("M21.95 10.605a1.75 1.75 0 0 1-.5.86l-3.3 3.22a.4.4 0 0 0-.08.12a.3.3 0 0 0 0 .14l.78 4.56c.065.336.03.684-.1 1a1.65 1.65 0 0 1-.61.77a1.83 1.83 0 0 1-.92.35h-.13a1.8 1.8 0 0 1-.84-.21l-4.1-2.14a.28.28 0 0 0-.28 0l-4.1 2.15a1.9 1.9 0 0 1-1 .21a1.83 1.83 0 0 1-.93-.35a1.75 1.75 0 0 1-.61-.78a1.8 1.8 0 0 1-.1-1l.78-4.55a.23.23 0 0 0 0-.14a.4.4 0 0 0-.07-.12l-3.3-3.24a1.8 1.8 0 0 1-.49-.85a1.75 1.75 0 0 1 0-1a1.81 1.81 0 0 1 1.49-1.21l4.5-.66a.18.18 0 0 0 .12-.05a.3.3 0 0 0 .09-.11l2.1-4.18c.143-.3.369-.553.65-.73a1.79 1.79 0 0 1 2.57.74l2.08 4.16a.4.4 0 0 0 .1.12a.2.2 0 0 0 .13.05l4.57.66c.332.05.644.192.9.41c.251.217.441.496.55.81c.106.32.124.662.05.99")
+                .toNodes(),
+            fill = SolidColor(Color(0xFF161209))
+        )
+    }.build()
+}
+
+@Composable
+private fun PlayerNotchedEpisodeThumb(
+    thumbnailUrl: String?,
+    headers: Map<String, String>,
+    episodeNumber: Int?,
+    score: String?,
+    hasSub: Boolean,
+    hasDub: Boolean,
+    contentDescription: String,
+    context: android.content.Context
+) {
+    val notchBg = Color(0xFF1A1B20)
+    val shape = RoundedCornerShape(10.dp)
+    val pairedSubDub = hasSub && hasDub
+    val subShape = if (pairedSubDub) {
+        RoundedCornerShape(
+            topStart = CornerSize(50),
+            topEnd = CornerSize(3.dp),
+            bottomEnd = CornerSize(3.dp),
+            bottomStart = CornerSize(50)
+        )
+    } else RoundedCornerShape(50)
+    val dubShape = if (pairedSubDub) {
+        RoundedCornerShape(
+            topStart = CornerSize(3.dp),
+            topEnd = CornerSize(50),
+            bottomEnd = CornerSize(50),
+            bottomStart = CornerSize(3.dp)
+        )
+    } else RoundedCornerShape(50)
+
+    Box(
+        modifier = Modifier
+            .width(138.dp)
+            .height(78.dp)
+            .clip(shape)
+            .background(Color(0xFF23252C)),
+        contentAlignment = Alignment.Center
+    ) {
+        if (!thumbnailUrl.isNullOrBlank()) {
+            val req = remember(thumbnailUrl, headers) {
+                ImageRequest.Builder(context)
+                    .data(thumbnailUrl)
+                    .crossfade(true)
+                    .apply {
+                        if (headers.isNotEmpty()) {
+                            val nh = NetworkHeaders.Builder().apply {
+                                headers.forEach { (k, v) ->
+                                    if (k.isNotBlank() && v.isNotBlank()) set(k, v)
+                                }
+                            }.build()
+                            httpHeaders(nh)
+                        }
+                    }
+                    .build()
+            }
+            AsyncImage(
+                model = req,
+                contentDescription = contentDescription,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
+
+        // Top-right rating cutout
+        if (!score.isNullOrBlank()) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .background(
+                        color = notchBg,
+                        shape = RoundedCornerShape(bottomStart = 9.dp)
+                    )
+                    .padding(start = 5.dp, bottom = 5.dp, top = 2.dp, end = 2.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFFF5BE18))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(
+                        imageVector = PlayerStarIcon,
+                        contentDescription = null,
+                        tint = Color(0xFF161209),
+                        modifier = Modifier.size(8.dp)
+                    )
+                    Text(
+                        text = score,
+                        color = Color(0xFF161209),
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Bottom-left EP cutout
+        if (episodeNumber != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .background(
+                        color = notchBg,
+                        shape = RoundedCornerShape(topEnd = 9.dp)
+                    )
+                    .padding(top = 5.dp, end = 5.dp, bottom = 2.dp, start = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(Color(0xFF2B2D36))
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "EP $episodeNumber",
+                        color = Color.White,
+                        fontSize = 8.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+
+        // Bottom-right Sub/Dub cutout with paired inner corners
+        if (hasSub || hasDub) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .background(
+                        color = notchBg,
+                        shape = RoundedCornerShape(topStart = 9.dp)
+                    )
+                    .padding(top = 5.dp, start = 5.dp, bottom = 2.dp, end = 2.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    if (hasSub) {
+                        Box(
+                            modifier = Modifier
+                                .clip(subShape)
+                                .background(Color.White.copy(alpha = 0.92f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "SUB",
+                                color = Color(0xFF121215),
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                    if (hasDub) {
+                        Box(
+                            modifier = Modifier
+                                .clip(dubShape)
+                                .background(Color.White.copy(alpha = 0.92f))
+                                .padding(horizontal = 5.dp, vertical = 2.dp)
+                        ) {
+                            Text(
+                                text = "DUB",
+                                color = Color(0xFF121215),
+                                fontSize = 8.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun PlayerLandscapeServersDrawer(
     servers: List<PlayerServerEntry>,
+    audioFilter: String?,
+    onAudioFilterChange: (String?) -> Unit,
     glassContainer: PlayerGlassContainer,
     onSelectServer: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.secondary
 
+    val hasSub = remember(servers) { servers.any { it.audioTag.equals("SUB", ignoreCase = true) } }
+    val hasDub = remember(servers) { servers.any { it.audioTag.equals("DUB", ignoreCase = true) } }
+    val hasBothAudio = hasSub && hasDub
+
+    val filteredServers = remember(servers, audioFilter, hasBothAudio) {
+        if (!hasBothAudio || audioFilter.isNullOrBlank()) {
+            servers
+        } else {
+            servers.filter { it.audioTag.equals(audioFilter, ignoreCase = true) }
+        }
+    }
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black.copy(alpha = 0.36f))
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null
             ) { onDismiss() },
         contentAlignment = Alignment.CenterEnd
     ) {
-        val drawerWidth = (maxWidth * 0.36f).coerceIn(270.dp, 340.dp)
+        val drawerWidth = (maxWidth * 0.39f).coerceIn(290.dp, 370.dp)
         glassContainer(
             Modifier
                 .width(drawerWidth)
@@ -535,21 +733,28 @@ internal fun PlayerLandscapeServersDrawer(
                 .testTag("player_landscape_servers_drawer"),
             DrawerDockedShape
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                DrawerHeader(
-                    title = "Servers (${servers.size})",
-                    onClose = onDismiss
-                )
-                HorizontalDivider(thickness = 0.6.dp, color = Color.White.copy(alpha = 0.14f))
-
+            Box(modifier = Modifier.fillMaxSize()) {
+                // Scrolling server list with soft top alpha-feather under the pinned header (no colored gradient)
                 LazyColumn(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    contentPadding = PaddingValues(10.dp),
+                        .fillMaxSize()
+                        .padding(top = 52.dp)
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0.0f to Color.Transparent,
+                                    0.06f to Color.Black,
+                                    1.0f to Color.Black
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        },
+                    contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 8.dp, bottom = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(servers, key = { it.id }) { srv ->
+                    items(filteredServers, key = { it.id }) { srv ->
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -622,6 +827,68 @@ internal fun PlayerLandscapeServersDrawer(
                         }
                     }
                 }
+
+                // Pinned frosted header row with Sub / Dub filter pills on top right
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Servers (${filteredServers.size})",
+                        color = Color.White,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+
+                    if (hasBothAudio) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(end = 4.dp)
+                        ) {
+                            listOf("SUB" to "Sub", "DUB" to "Dub").forEach { (key, label) ->
+                                val selected = audioFilter.equals(key, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            if (selected) Color.White else Color.White.copy(alpha = 0.14f)
+                                        )
+                                        .clickable {
+                                            onAudioFilterChange(if (selected) null else key)
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 5.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        color = if (selected) Color(0xFF121215) else Color.White,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    IconButton(
+                        onClick = onDismiss,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            imageVector = PlayerIcons.Close,
+                            contentDescription = "Close drawer",
+                            tint = Color.White,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
             }
         }
     }
@@ -637,7 +904,7 @@ private fun DrawerHeader(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = if (showBack) 4.dp else 14.dp, end = 6.dp, top = 8.dp, bottom = 6.dp),
+            .padding(start = if (showBack) 4.dp else 14.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (showBack) {
@@ -681,14 +948,16 @@ private fun AdjustRootRow(
     icon: ImageVector,
     label: String,
     value: String,
+    showChevron: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 10.dp, vertical = 12.dp),
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 10.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -707,19 +976,21 @@ private fun AdjustRootRow(
         )
         Text(
             text = value,
-            color = Color.White.copy(alpha = 0.70f),
+            color = Color.White.copy(alpha = 0.72f),
             fontSize = 12.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 100.dp)
+            modifier = Modifier.widthIn(max = 110.dp)
         )
-        Spacer(modifier = Modifier.width(4.dp))
-        Icon(
-            imageVector = PlayerIcons.ChevronRight,
-            contentDescription = null,
-            tint = Color.White.copy(alpha = 0.64f),
-            modifier = Modifier.size(18.dp)
-        )
+        if (showChevron) {
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = PlayerIcons.ChevronRight,
+                contentDescription = null,
+                tint = Color.White.copy(alpha = 0.64f),
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 

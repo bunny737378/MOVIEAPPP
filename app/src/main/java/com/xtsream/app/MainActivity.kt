@@ -14,12 +14,17 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -449,12 +454,13 @@ private fun MovieAppRoot(
 
                     MainTab.Library -> WatchlistScreen(
                         onMediaClick = ::openMeta,
-                        onOpenDownloads = ::openDownloads
+                        onPlayOfflineDownload = onPlayOfflineDownload
                     )
 
                     MainTab.Providers -> ProvidersScreen(onBack = null)
 
                     MainTab.Settings -> SettingsScreen(
+                        isTabActiveTop = localVideoSource == null && overlayStack.isEmpty(),
                         onOpenBlurSettings = ::openBlurSettings
                     )
                 }
@@ -655,7 +661,17 @@ private fun LocalVideoPlayerOverlay(
                             .glassBlurSource(portraitSheetGlassState)
                             .background(AppColors.Background)
                     )
-                    if (showPortraitMenu) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showPortraitMenu,
+                        enter = fadeIn(tween(180)) + slideInVertically(
+                            initialOffsetY = { it / 2 },
+                            animationSpec = tween(220)
+                        ),
+                        exit = fadeOut(tween(150)) + slideOutVertically(
+                            targetOffsetY = { it / 2 },
+                            animationSpec = tween(180)
+                        )
+                    ) {
                         val navBg = AppColors.NavBarBg
                         PlayerPortraitMenuSheet(
                             state = state,
@@ -819,6 +835,7 @@ private fun OverlayAnimatedLayer(
     ) {
         RenderOverlayScreen(
             overlay = overlay,
+            isTop = isTop,
             onBack = { if (!isClosing) onStartClose() },
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads,
@@ -830,6 +847,7 @@ private fun OverlayAnimatedLayer(
 @Composable
 private fun RenderOverlayScreen(
     overlay: AppOverlay,
+    isTop: Boolean,
     onBack: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit,
@@ -843,6 +861,7 @@ private fun RenderOverlayScreen(
         )
         is AppOverlay.Meta -> MetaScreen(
             item = overlay.item,
+            isTopOverlay = isTop,
             onBack = onBack,
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads

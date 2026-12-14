@@ -61,7 +61,18 @@ data class DownloadItem(
     val localMediaPath: String = "",
     val directoryPath: String = "",
     val errorMessage: String? = null,
-    val createdAtMs: Long = System.currentTimeMillis()
+    val createdAtMs: Long = System.currentTimeMillis(),
+    val seriesKey: String? = null,
+    val seriesTitle: String? = null,
+    val seriesPosterUrl: String? = null,
+    val episodeNumber: Int? = null,
+    val episodeScore: String? = null,
+    val hasSub: Boolean = false,
+    val hasDub: Boolean = false,
+    val runtimeMinutes: Int? = null,
+    val releaseDate: String? = null,
+    val durationMs: Long = 0L,
+    val mediaType: String? = null
 ) {
     fun toPlaybackSource(): PlaybackSource {
         val fileUri = File(localMediaPath).toURI().toString()
@@ -78,7 +89,7 @@ data class DownloadItem(
         }
         return PlaybackSource(
             id = "offline::$id",
-            title = title,
+            title = seriesTitle?.takeIf { it.isNotBlank() } ?: title,
             episodeLabel = episodeLabel ?: "Offline",
             streamUrl = fileUri,
             mimeType = if (isHls) "application/x-mpegURL" else mimeType,

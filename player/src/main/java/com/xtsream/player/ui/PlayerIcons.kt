@@ -6,38 +6,45 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.graphics.vector.group
 import androidx.compose.ui.unit.dp
 
 /**
- * Classic SNORA-shaped player glyphs. Kept as ImageVectors so existing controls,
- * drawers, and portrait menus can use the same icons without changing playback setup.
+ * Tail-less player glyphs and exact custom SVGs shared across player controls,
+ * portrait bottom sheets, and landscape drawers.
  */
 internal object PlayerIcons {
     private val white = SolidColor(Color.White)
 
-    private fun filled(name: String, vararg paths: String): ImageVector =
-        ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
-            paths.forEach { data ->
-                addPath(
-                    pathData = PathParser().parsePathString(data).toNodes(),
-                    fill = white
-                )
-            }
-        }.build()
+    private fun filled(
+        name: String,
+        viewport: Float = 24f,
+        vararg paths: String
+    ): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, viewport, viewport).apply {
+        paths.forEach { data ->
+            addPath(
+                pathData = PathParser().parsePathString(data).toNodes(),
+                fill = white
+            )
+        }
+    }.build()
 
     private fun outlined(
         name: String,
         vararg paths: String,
-        width: Float = 1.8f
-    ): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply {
+        viewport: Float = 24f,
+        width: Float = 1.8f,
+        cap: StrokeCap = StrokeCap.Round,
+        join: StrokeJoin = StrokeJoin.Round
+    ): ImageVector = ImageVector.Builder(name, 24.dp, 24.dp, viewport, viewport).apply {
         paths.forEach { data ->
             addPath(
                 pathData = PathParser().parsePathString(data).toNodes(),
                 fill = null,
                 stroke = white,
                 strokeLineWidth = width,
-                strokeLineCap = StrokeCap.Round,
-                strokeLineJoin = StrokeJoin.Round
+                strokeLineCap = cap,
+                strokeLineJoin = join
             )
         }
     }.build()
@@ -47,10 +54,17 @@ internal object PlayerIcons {
     private val forwardPath =
         "M12,5V1L17,6L12,11V8C8.69,8 6,10.69 6,14C6,17.31 8.69,20 12,20C15.31,20 18,17.31 18,14H20C20,18.42 16.42,22 12,22C7.58,22 4,18.42 4,14C4,9.58 7.58,5 12,5Z"
 
-    val ChevronBack: ImageVector =
-        filled("snora_back", "M20,11H7.83L13.42,5.41L12,4L4,12L12,20L13.42,18.59L7.83,13H20V11Z")
-    val ChevronRight: ImageVector =
-        filled("snora_forward_arrow", "M4,11H16.17L10.58,5.41L12,4L20,12L12,20L10.58,18.59L16.17,13H4V11Z")
+    // Tail-less bold chevrons matching MetaScreen top-left arrow
+    val ChevronBack: ImageVector = outlined(
+        "snora_back",
+        "M15.2,5.2L8.4,12L15.2,18.8",
+        width = 3.0f
+    )
+    val ChevronRight: ImageVector = outlined(
+        "snora_forward_arrow",
+        "M9.2,6L15.2,12L9.2,18",
+        width = 2.1f
+    )
     val Close: ImageVector =
         outlined("snora_close", "M6,6L18,18", "M18,6L6,18", width = 2f)
     val Check: ImageVector =
@@ -79,15 +93,13 @@ internal object PlayerIcons {
             }
         }.build()
 
-    val Replay10: ImageVector = filled("snora_replay", replayPath)
-    val Forward10: ImageVector = filled("snora_forward", forwardPath)
+    val Replay10: ImageVector = filled("snora_replay", 24f, replayPath)
+    val Forward10: ImageVector = filled("snora_forward", 24f, forwardPath)
 
+    // Exact custom "full screen enter" SVG
     val Fullscreen: ImageVector = outlined(
         "snora_fullscreen_enter",
-        "M4,9V4H9",
-        "M15,4H20V9",
-        "M20,15V20H15",
-        "M9,20H4V15",
+        "M14 3H20.5C20.77614 3 21 3.22386 21 3.5V10M14 10L20.4 3.6M10 21H3.5C3.22386 21 3 20.77614 3 20.5V14M10 14L3.6 20.4",
         width = 2f
     )
     val FullscreenExit: ImageVector = outlined(
@@ -113,27 +125,56 @@ internal object PlayerIcons {
         width = 1.8f
     )
 
-    val Tune: ImageVector = outlined(
-        "snora_tune",
-        "M4,17A8,8 0,1 1,20 17",
-        "M12,13L16,8",
-        "M5.5,17H18.5",
-        width = 1.8f
-    )
-    val SubtitlesOn: ImageVector = outlined(
+    // Exact custom "Adjust" SVG rotated 45 degrees
+    val Tune: ImageVector = ImageVector.Builder("snora_tune", 24.dp, 24.dp, 12f, 12f).apply {
+        group(rotate = 45f, pivotX = 6f, pivotY = 6f) {
+            addPath(
+                pathData = PathParser().parsePathString("M7,7 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0").toNodes(),
+                fill = null,
+                stroke = white,
+                strokeLineWidth = 1f
+            )
+            addPath(
+                pathData = PathParser().parsePathString("M2,5 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0").toNodes(),
+                fill = null,
+                stroke = white,
+                strokeLineWidth = 1f
+            )
+            addPath(
+                pathData = PathParser().parsePathString("M3.5.5v1m0 7v3m5-11v3m0 7v1").toNodes(),
+                fill = null,
+                stroke = white,
+                strokeLineWidth = 1f,
+                strokeLineCap = StrokeCap.Round
+            )
+        }
+    }.build()
+
+    // Exact custom "caption" SVG
+    val SubtitlesOn: ImageVector = filled(
         "snora_captions",
-        "M4,5.5H20V18.5H4V5.5Z",
-        "M7.5,10H16.5",
-        "M7.5,14H13.5"
+        32f,
+        "M19 17h6v2h-6zm-8 0h6v2h-6zm-5 0h3v2H6zm16-4h4v2h-4zm-9 0h7v2h-7zm-7 0h5v2H6z",
+        "M17.736 30L16 29l4-7h6a1.997 1.997 0 0 0 2-2V8a1.997 1.997 0 0 0-2-2H6a1.997 1.997 0 0 0-2 2v12a1.997 1.997 0 0 0 2 2h9v2H6a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4.835Z"
     )
-    val SubtitlesOff: ImageVector = outlined(
-        "snora_captions_off",
-        "M4,5.5H20V18.5H4V5.5Z",
-        "M7.5,10H16.5",
-        "M7.5,14H13.5",
-        "M4,4L20,20",
-        width = 1.8f
-    )
+    val SubtitlesOff: ImageVector = ImageVector.Builder("snora_captions_off", 24.dp, 24.dp, 32f, 32f).apply {
+        addPath(
+            pathData = PathParser().parsePathString("M19 17h6v2h-6zm-8 0h6v2h-6zm-5 0h3v2H6zm16-4h4v2h-4zm-9 0h7v2h-7zm-7 0h5v2H6z").toNodes(),
+            fill = white
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M17.736 30L16 29l4-7h6a1.997 1.997 0 0 0 2-2V8a1.997 1.997 0 0 0-2-2H6a1.997 1.997 0 0 0-2 2v12a1.997 1.997 0 0 0 2 2h9v2H6a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4.835Z").toNodes(),
+            fill = white
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M4.5,4.5L27.5,27.5").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 2.4f,
+            strokeLineCap = StrokeCap.Round
+        )
+    }.build()
+
     val AspectRatio: ImageVector = outlined(
         "snora_aspect_ratio",
         "M3.5,5.5H20.5V18.5H3.5V5.5Z",
@@ -156,28 +197,82 @@ internal object PlayerIcons {
         "M6.3,17.7L4.9,19.1"
     )
 
-    val VolumeUp: ImageVector = filled(
-        "snora_volume",
-        "M3,9V15H7L12,19V5L7,9H3Z",
-        "M15.5,8.5A5,5 0,0 1,15.5 15.5",
-        "M18,6A8.5,8.5 0,0 1,18 18"
-    )
-    val VolumeOff: ImageVector = filled(
-        "snora_volume_off",
-        "M3,9V15H7L12,19V5L7,9H3Z",
-        "M16,9L21,15",
-        "M21,9L16,15"
-    )
+    // Upgraded speaker icons + audio boost icon for gesture HUD
+    val VolumeUp: ImageVector = ImageVector.Builder("snora_volume_up", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = PathParser().parsePathString("M11 5L6 9H2v6h4l5 4V5z").toNodes(),
+            fill = white
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
+
+    val VolumeBoost: ImageVector = ImageVector.Builder("snora_volume_boost", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = PathParser().parsePathString("M10.5 5.2L5.8 9H2v6h3.8l4.7 3.8V5.2z").toNodes(),
+            fill = white
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M14.2 8.7a4.6 4.6 0 0 1 0 6.6M18.8 9.2v5.6M16 12h5.6").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
+
+    val VolumeOff: ImageVector = ImageVector.Builder("snora_volume_off", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = PathParser().parsePathString("M11 5L6 9H2v6h4l5 4V5z").toNodes(),
+            fill = white
+        )
+        addPath(
+            pathData = PathParser().parsePathString("M22 9l-6 6M16 9l6 6").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
 
     val Episodes: ImageVector = filled(
         "snora_chapters",
+        24f,
         "M4,5H6V7H4V5M8,5H20V7H8V5M4,11H6V13H4V11M8,11H20V13H8V11M4,17H6V19H4V17M8,17H20V19H8V17Z"
     )
     val Servers: ImageVector =
         outlined("snora_folder", "M3.5,6.5V18.5H20.5V8.5H12L10,6.5H3.5Z")
 
     val Refresh: ImageVector = Replay10
-    val Quality: ImageVector = AspectRatio
-    val Audio: ImageVector = VolumeUp
-    val Speed: ImageVector = Tune
+
+    // Exact custom "Quality" SVG
+    val Quality: ImageVector = outlined(
+        "snora_quality",
+        "M5.25,9.25 H18.75 A2.5,2.5 0 0 1 21.25,11.75 V16.25 A2.5,2.5 0 0 1 18.75,18.75 H5.25 A2.5,2.5 0 0 1 2.75,16.25 V11.75 A2.5,2.5 0 0 1 5.25,9.25 Z",
+        "m11.02 12.3l2.46 1.4q.52.3 0 .6l-2.46 1.4q-.52.3-.52-.3v-2.8q0-.6.52-.3m-3.77 6.45v2.5m9.5-2.5v2.5M10 6.5a3 3 0 0 1 4 0M8 4.27a6 6 0 0 1 8 0",
+        width = 1.5f
+    )
+
+    // Exact custom "Audio wave" SVG
+    val Audio: ImageVector = outlined(
+        "snora_audio_wave",
+        "M3.75 10.5v3m2.75-6v9m5.5-8v7M17.5 7v10m2.75-7v4m-11-9.25v14.5m5.5-15.5v16.5",
+        width = 1.5f
+    )
+
+    // Exact custom "speed" SVG
+    val Speed: ImageVector = filled(
+        "snora_speed",
+        24f,
+        "m20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1a10 10 0 0 0-.27-10.44z",
+        "M10.59 15.41a2 2 0 0 0 2.83 0l5.66-8.49l-8.49 5.66a2 2 0 0 0 0 2.83"
+    )
 }

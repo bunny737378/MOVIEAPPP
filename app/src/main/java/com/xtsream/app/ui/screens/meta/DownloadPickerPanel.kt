@@ -27,7 +27,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -173,6 +172,18 @@ internal fun DownloadPickerPanelBody(
         }
     }
 
+    val episodeReleaseDate = remember(episode?.airDateMs, meta.year) {
+        val airMs = episode?.airDateMs?.takeIf { it > 0L }
+        if (airMs != null) {
+            runCatching {
+                java.text.SimpleDateFormat("MMM d, yyyy", java.util.Locale.getDefault())
+                    .format(java.util.Date(airMs))
+            }.getOrNull()
+        } else {
+            meta.year?.takeIf { it > 0 }?.toString()
+        }
+    }
+
     fun startEnqueueDownload() {
         val srv = selectedServer ?: return
         val insp = inspection
@@ -200,7 +211,7 @@ internal fun DownloadPickerPanelBody(
         val item = DownloadItem(
             id = "dl_${System.currentTimeMillis()}_${UUID.randomUUID().toString().take(6)}",
             mediaKey = if (episode != null) "ep::${meta.url}::${episode.data}" else "movie::${meta.url}",
-            title = meta.title,
+            title = if (episode != null) episode.title.ifBlank { meta.title } else meta.title,
             episodeLabel = episodeLabel,
             posterUrl = episode?.posterUrl ?: meta.posterUrl ?: meta.backgroundUrl,
             serverName = srv.name,
@@ -213,7 +224,17 @@ internal fun DownloadPickerPanelBody(
             qualityLabel = variant?.label ?: srv.qualityLabel.ifBlank { "Original" },
             audioLabel = audio?.label ?: srv.audioTag,
             pendingSubtitles = chosenSubs,
-            totalBytes = insp?.contentLengthBytes ?: -1L
+            totalBytes = insp?.contentLengthBytes ?: -1L,
+            seriesKey = if (episode != null) meta.url else null,
+            seriesTitle = if (episode != null) meta.title else null,
+            seriesPosterUrl = meta.posterUrl ?: meta.backgroundUrl,
+            episodeNumber = episode?.number,
+            episodeScore = episode?.score ?: meta.score,
+            hasSub = episode?.hasSub ?: meta.hasAnySub,
+            hasDub = episode?.hasDub ?: meta.hasAnyDub,
+            runtimeMinutes = episode?.runTime ?: meta.durationMinutes,
+            releaseDate = episodeReleaseDate,
+            mediaType = meta.typeLabel
         )
         DownloadManagerController.enqueue(context, item)
         AppToastManager.showSuccess("Download started")
@@ -453,16 +474,11 @@ internal fun DownloadPickerPanelBody(
                                     }
                                 }
                             }
-                            if (idx < insp.subtitleOptions.lastIndex) {
-                                HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
-                            }
                         }
                     }
                 }
             }
         }
-
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
 
         Button(
             onClick = {

@@ -1,0 +1,330 @@
+Hmm I have updated playe ehi okay and ye yaha pe bhi aa gya h so dkeh lena ab ye changes ye karna hai re
+
+Player :-
+
+loading icon i want the material 3 loader which I used everywhere in my app okay I want the same in the app.
+
+So now maine galti se player m back arrow ko tail wala bna diya h use fix kar dena and meta page m top left m jo back arrow Banya h wahi same player m daal do icon ko okay.
+
+portait mode mai play baar na playe rke edge line pe hoga jaise youtube mai hota h na re edge pe hi waise hi,and time bhi same jaise yotube m hota h portait mode m okay re.
+
+now tap to start playing ke logic ko samjho thoda sa okay so kab aayeg tap to play abhi kya ho rha haii jaise hi server ka list aa rha h ye ek ko select karke laod karna start akr rha h and vdioe laod hia hi nai h thoda sa bhi aur status se hi tap to play aa rha hai mtlb ki jais ehi serve lits aaya ye tap to play aa rha hai jabki tap to play tab aan chuaye jab video thdoa sa bas biffe rho jaye ki tap to play pe click karte hi play hoan start ho jaye and jab tak tap to play shwo hor ha hai tab full screen enter icon show nai hoga siph top left m back arrow and top right mai adjust akr icon show hoga jab tak tapt o play h and jaise hi hata to baki bhi shwo ho jayenge oaky na.
+
+Uske baad dekho play se na re forward and backward icons ko hata do re yeah icons hata do but uska animation maien add Kiya h vo rhen do so user left or right double tap karne pe same seek hoga bas abhi icons h na usko hata do okay re, animation m aiocn us who rha hai waha pe dikhega icon samjhe na.
+
+So jab vidoe paused hota h tab na sare icons show rehte h and na to vo auto hide hote h aur na hi tap pe hide hote h jab paused h tab re so fix kaor ki hid ehoga man auto hide bhi and user tap pe bhi hide and revel hoga okay paused pe bhi. same for when vdioe beech mai play hor ha ho and then buffer na hua ho to loading aata h na to phir same hota h hide nai hota use bhi fix akr dena r hoga hide,and one more thing jab vo buffe rka loading aata h na re to sare icons aa jata h automatically esa na ho siph ladin hi ba show ho and baki icons hide honge tab bhi loading show hoga samjhe re.
+
+Portait and horizontally dono mode m play icon ka size ko na re bada karo thdia sa re broo yaar jayd sokay re
+
+Now adjust menu portait mode m uska size yaar dkeho base size na re portait menu ka na re utan hi hoga jitna horizontall mode mhota h utna hi same hight hoga oakyr e abuihight Jayda h use fix kar do man okay re wahi bas height kar do re baki bada ho skata h jayda values pe obviously broookay yaar and h menu m bhia rroe ko maine tail wala bnaya h use fix kar dena okay.
+
+Play baar ke thumb ka size dono mode m thoda sa bas akaor okay re. and broo thumb ke around stork mat dala re broo.
+
+Afte ethat re portait m na re jab sare icons show hor he h to phir play baar edge pe h good but jab sar ehdie ho jayenge na re tab na re player ke ede pe hi ek line hoga thdia s smota sa play baar ka hi hoga usme click nai hoga siph kiya. play hua h utan fill hu hoga vo haian re left to right man siph portait mai and jab icon show honge to vo hide ho jayenge broo.
+
+Now horizontally mode m episodes ka jo h menu uska layout change akor man simple h re usme Jo h re thumnial ka size bada akor okay yaar abiiis e to bada hi akor and same size drkahan r ejitan ki meta aoge m h wahi same okay re and uske uapr wahi re ep no rating dub sub wagira ke honge hi re coutour wla degin excat do to same play m bhi re okay man, and uske side m titel hoga ji and kuch aur h like runtime or release data to vo bhi wahi apr likha hoga re then nech secodn ep rhageokay yaar, ep ka description wala pe shwo nai hoag re palyer ke ep menu m oaky
+
+Ab broo serve rke menu m re usme na re filter add karna h broo yeah broo playe rke serve menu m bhi filter ehoga oaku yaar so dkeho re agar sub dub hai to phir na re uss menu m side ami right m sub and dub dono likha hoga aur koi bhi selected nai hoag defoul m untill user select kareg or user ne portait mode m select Kiya hoag,and uske side me qualites honge sar eokay re agar Jayda honge scroll karn padega and sub dub bhi h to phir re sub dub ka permanent layer ho jaye aur vo qualities sare scroll ho payeg uskenoevh okay re.
+
+
+Some more major bugs here firts portait mode m fill and fir to thik h but jab crop mode m jaat h na re and ratio 16:9 nai balki kuch aur h video k to phir vo broo player se bahar a ajata h and upar status baar m ghus jata h and nech title phir cover kar leta h re pura sonfix it mannnnnnnnnn.
+
+Second one is jo download ka menu h usme sahi se parse nai ho rha h kuch tiems man yeah mtlb player ms ame seve pe mukti quality audio and even subtile h but dow m nai shwo kiya h uss sevr ko select karne pe siph ek hi qua and deofuo auiid bol diya re wth man fix it re,sar evdioes m nia h ye problem bakiyo ka sahi se pars eka rrha hai but kuch kuch ko sahi se pars enai akr rha hua h fix kaor tiki sabhi perfectly pars who mannnn.
+
+Okay so jo player h n re usme broo sare conrolls and even jo menu h vo broo just aa jate h ha re koi animation nai. h re so smooth feel nai aata h broo so can you plzz add aane ar jane dono pe re sabme animation yaar.
+
+so play bara ke nech buttons hai uske bg boxex pe morph effect h but jo locked pe aata h na re tap to unlock ka box uspe morph ka effect nai h e so add it man 
+
+
+So fetaur se auiido and brigness ka hamne add to kiya hbsue change karte h ookkay re instead of legi right m shwo hone ke ye na re jo n uapr m center m shwo hoga pahle jaise eokay re and uske bg box m bhi morph effect broo aur ye maien playe rm new brignes ka iocn Banya h wahi rhen dena okayr e baki auiid ka chnage kar skate ho icon re and ha auiid boost add kaor Yara ha broo use rke device ka normlay full ke baad auiid boost bhi ho payega samje na re like MX palyee vlc jaie yaar.
+
+And ha broo jo adjust akr menu h usme opiton h uapr m quality speed vairga and nech Yara khali jagah h re so broo esa akor setup ki na re sab kuch broo automatically apan spce size saba desid ekar le r etaki bhara sa aoge opitn utne hi honge but jaisa maien bola haian re uss menu m.
+
+siph list m rkk baki unke ander ka content page jase hi rhSge re.
+
+So dkeho re adjust menu m broo agar man lo siph ek hhi quality h selte dseve epe m to phir bro adjust menu m quality liya hoga and sid em vo quality likha hoga jo play horha hai okay auto nai liya hoga and arrow nai hoga agR siph ek hi h tab,same for auiid and subtile okay re.
+
+and man lo ki yaar koi bhi subtile nai h tab na re subtitle show hi nai hoga okay brooo yaar.
+
+And ha re start m broo yaar ek subtile jo h re deofuo m select ho jana chaiye and show hoan chaiye okay re abhi koi bhi nai hota h re selected man so do this tooo.
+
+Ab one more final thing bro so dkeho re jab ep change hota h an re to ye broo man lo ek play ho rha hia and maine dusr epe pe click Kiya to na re ye turant ye play ho rha hai vo stop nai hota h re balki play hota rheta h jab tak dusr ep ka server anai milta so chnage this ye turant band kar dega isko and lading aa jayeg re oaky re
+
+Done this was player changes man.
+
+Now meta page m re So jab user enech scroll kareg na and video play hor ha hai to phir sciro k peche kya h sab good but ab na re palye ke bech ek layer aa jayeg baar okay  re ab depend karta h situation pe ki uss baar m kya show hoga re agar man to ki siph ek hi seoason h to phir yaar uss baar m save description see downlaod wala wale button sare show honge okay re,but agar ek se Jayda aseoana h to an re uss layepe m seasons shwo honge broo.
+And range h na re to phir simple broo range a re uss laye pe right pe set ho jayenand season ho ya save dow wale button uske pech se scroll ho payeg agar honge tab okay re.
+
+Ab dkeho re ye 2 jagah esa bola h Maine tumne re pagal player ke ep serv menu m and ye yaha pe to ek chiz h re jo maine set h bola h liek yaha eo range ka and uske pech cut hoga to cut hoag but thoda sa acha dikhne ke liye na re shadow dala denge re mtalb ki ekdam straight cut na dikhe shwo dikhe,but but man shaode ka koi colur nai hoag white black etc balki vos shaode na re broo yaar morph effcte hoag oakyre and uss layer pe. hi morjoh effect hoga man same seve menu m bu shaod ehoga morh effect se okay re.
+
+and broo use nech scroll kareg na re to jais ehi broo Epsiode and range likha h vo wal part gya to phir fade efecte se vo layer aa jayenge na re smooth ench hoen ep and jaise hi vo laye aayeg an re to phir broo right bottom m re yaar ek arrow ka box aaa jayeg re circled box hoga okay re circle hoga box nai and uspe morh effcte hoag uspe click karne se direct use top pe titel. pe phoch jayeg scroll hoga smoothly okay yaar. ab dkeho man to phir seve ke box kaha pe hoga so simple re ab na re seve ka vo floating box hata do and na re top pe re save se pahle same save jaise hi re likha hoga sevre and uske pech norlay broo box hoga re save bhton jaise re vo boagr eokay broo yaar, wait uspe serve enai likha hoga balki likha hoga "S01E01" jo play ho rha hai vohaian re and sidd m uske re ("count")  bhi hoag re pay re usi box ke ander man.
+
+so dkeho re jab muti seoans hoag to save wagira to shwo nia hoga but broo server na re range ke side m A jayeg and rhage ki tarah re permanent fix ho jayge samjhe na broo yaar.
+
+Ab dkeho re jab user ep pe click karta h to play hoan start ho jata h good but ab kuch fur phir ad dkarte h jaise firts yaar jab user ep pe na re butotn grid ho ya hir nomrla grid agra user for 1 sec tap and hold rakhge na re to phir broo menu aayge re floting wala jispe morjoh effect hoga and usme na re broo yaar thumbnail hoag bada sa uske nech re titel and inof description hoga okay broo yaar.
+
+ye floting tabhi aayeg jab description h uss ep ka and uss ep ka description pura shwo nai ho pata h and ... karke end hua h to 2 ruef firts description jaruri dusra description full shwo nai hua h balki ... karke end hua h agra full show hua h to nia hoga and descriptions nia h tab bhi nai hoga kuch okay re.
+
+and broo thumnial bada dikhega usme to uske jo cutout wale ep no ratings ub sub honge a re uske bxke xke size bhi bade honge oajy re brooo yaar.
+Aur ha maien like ep play ho rha h and maine see downloads pe click Kiya to uska aoge open hot h good then mai wha se back pe click karta hu na re download page se re to phir broo vo re vdioe close wala back samjahke vdioe close kar deta h then second back karne pe m.meta aoge m ata hu and phirse play karn padta h to 2 chzue kaor "back" click ka fix and see downlaods m gya to vdioe pause ho jaye man. 
+Aur ha re jo range pe click karne pe pur baar nai aayeg balki floting menu aayeg Chota width ka okay re 
+
+Hmmm one more idea came in my mind ki broo jo box wala grid h uske bxoe xka bg just colur s ehif ield hota h right but esa akor na re ki broo uss ep ka img ko uss box m fill kar dena h okay re fill and uske uapr broo glass morph effect dala doa nd uske uapr number rhage broo yaar mast h na re idea broo ye kar do ji.
+
+
+Okay so jo see all page hota h na re yaar usme nech scroll pe uapr baar aata h jisme just colur fill hota h usme bhi ji galss morh daal do yaar,and broo pure app m na re jaha apr bhi vo h an re movie series ka grid re mtalb e ka row se 1 row m chahge wala re uns ab jagho pe ye akr do re ki agara man un movie series ke titel hi nai aaya h,kuch provide h jinme nia ata h titel so agar titel hi jai aaha hto vo grid ka nai aayeg option re yeha man haian re 3x3 row m hi rhage okay re.
+
+Broo jo tumne star bnayamtlab ep ka rating wala star re vo broo uske yaar edge na ekdam hi sharp straight h broo so use thdoa sss man vo kroo yaar saku rhe ho na thik and rounded broo.
+
+aur ha dkeho re jaha pe bhi sub and dub ka iocns h na re ek saath bro side m to unka kaise hoga dekho re man lo left m sub h side m dub h to sub ke left side jaise h wai hi rhen do and right side ka na re jo corner ke curv h unko kam akr do ayra ha broo and dub ak right side same rkahoannd left ka corne rke curv kam kar do iss eeffect aata h samhe yaar.
+
+Then man dow ka re so broo,ab dkeho re jo library page h usme re tumne top pe dow iocn de diya h re but esa nai balki esa rkaho watchlist h and recente h na re usme hog re downalod ka broo sabs epahle dow hoag then watlist and then recent okay broo yaar, and jo uska baar h an re dow watchlist recent likha h uska withd kam akor re ha broo kaam akor re kyoki uske nech bhi add karna h re kucbbroo,simple re watchmista nd recents m add karna h re so man lo user ene 2 chize save ki ek movie and ek anime movie so watchlist m broo dono ek satah nai dikhega balki 2 option ban jayeg uapr m nech watclots baar ke nech and ek selected dho by defoul broo movie and anime movie r eokay broo and jo select hoag wahi shwo hoag samje re,so hame esa aniah ki app m dala dena h ki movie ye esa noo balki jo hamen save Kiya h uska type dkehobabs re jo uska type h uss name wale m daal do or create akr do simple yaar.
+
+Ab dow m bhi karna h kuch dkeho re dow hoga an re to ye broo ba sek box h titel h and nech e line ms hai ho rha h es anoob nai dikha. h ui ko balki uss ep ka thumnial lena h pura degin ke saath uske rating etc ke saath and side m ep hoag same size ska meta aoge se and add m title nech m lien dow wali and uske nech m bro left m re kitan donlaod hua h kitan h total vo and right m main man speed show hoga re kb m h to kbps mb m hai to mbps samje yaar. real tiek broo.
+
+and dow hone ke baad na re nech broo downloed karke likha dena re dow hi ke ander nechre okayre uapr nai addkarna h kuch and usme broo rahega vo re norla thumi titel and inof kuch ur h re runtime relse dat etc and size kitan h and duration bhi re okay broo exact yaar.
+
+so man lo ek dow kiya use ne uska ep to es ehoga ab man lo user ne second ep bhi akr rha h to dow hote time auro m same rhage but dow hone ke baad ab 2 ep ho gaye saame hi series ke to na re kya hoag dos hone ke baad uska series ka jo h re poster lega and thunia ki jagah vo series aa jaye re posted direct url ech suak titel and poste ke uapr broo yaar koi bhi re sub dub rating nai hoga balki broo nech m re type rhage series ka good uska cutout rhageband uapr rating ke jagah broo total kitne eps dow huye h vo hhagr re okay broo yaar and uska colur bhi different rhage auor wale ka okay re.,aur jb uss pste pe clci kareg to page open hoga top m titel hoga likah hoga episodes karenand nech broo ep ka titel re and uske epsidoes shonge re thumnial titels ide etc sab okay yaar.
+
+aur ha broo jab user ne uss ep ka dow start akr hi diya h to phir broo meta page m re uss ep ke die se download ka iocn hatega to nai but kuch to karo oajyy re jaise pta chale ki dow ho rha h okay re.
+
+and dow hone ke baad bhi dow iocn hide nai huag re uske samne se okay broo balki thumnial ke top left coner m cutout hoke ek aur box bnana downloed ka iocn daal dena usme re yeah maine nech kuch icons de rha hu svg m unko tum kotlien compross m excta same recreate karna re oakuy and koi copyright na lage samjhe na re and downlaod ka iocn to mila but downloeded ka nai Mila to dow ke icon se hi bnaoo kuch karke downloeded ka icon re dekhte h tumhari creativity man.
+
+Hmmek aur problem broo player ka re dekho jab usedxclci karta h to seve laod hote h. palye ata h but jab serv nai milte 0 seve shwo karta h tab bhi player yaar alidng servr karke ghumta rheta h fix it man 0 serve aaya to seve close kar do and waha pe re bg banner aa jaye aur uske uapr broo pur ana re glass morph dala do ha re bg banner ke auor and uske uapr ab side m thumbnail and right m titel and info ba sre waha pe description nai and nech m likha dena ki this epsidoes is not available or something man samjeh re,so ab user back kareg to phir vo sab jayeg re banne eke auor se okay yaar.
+
+yeah and broo eka ur idea aya h re so maine ek uapr boao tha ki movie seire shwo ka 2 grid h to titel na ho to vo shwo nai hoga usi peek aur ide ah re dkeho abhi 2 hi grid tyeps height re firts jisme ki 3 ka row h second m 1 ka ab na rre tesra add kaor re usmnna re 3 ka hi row rhage bas titel hide ho jayenge yeah man titel hide samjh re.
+
+so ye hoag re pattern man
+
+grid 1 3x3 row - no titel grdi 3x3 row - 1 row grid
+
+okay re
+
+So dekho tumne har ep ke nech yani 2 eps ke bech m re ek thin white line khecha h so use hatoo man vo degin bmkharab kar rha h okay re. same 1 grid m bhi 2 movies series ke bech m line h htaoo usko bhi same in the provide epage re broo yaaar fix it too. and same settings aoge m re.
+
+ab dkehos settings page ak degin hi change akr denge ab re so simple h re man abhi na re setting m broo 3 bnaoo re firts broo Interface man secodn hoag re Playback and third hoga re Storage okay.
+
+so 2 titeo daal dena re teeno m broo ek ke hi boxex bna ah re firts interface m re box bnana re Apperance likha dena and nech m re uske chota chota liha den them blush etc karke re,playback m re box ka rhage titel broo Player and Auiid and nech m re vdioe auido caption etc liha dena. and storage ka dkeh lo re tum.
+
+sikoe re tene boxex ka broo cornev corv honge broo jitna hian cahiye utan ana nd koi syriag wagira nai okay re.
+
+Apperance ke ander broo theme ka de Dena re menu wala and second option rahe re gals morph ka jsie click se new aayge r epage broo. do dkeho menu wale mai re sid em down arrow broo witiur taila nd new aoge wale m re right side face arrow haian re.
+
+ab dkeho re ye them and glass morjoh ke boxes ek dusre se jude honge ekdam just a bit gap hoga oaky re so degin samjeh re uapr m thme n nech m glass to broo them ka top left side same curve and glass ka bottom left side ebut them ke botkt left right kam cuevannd glass ka top left right. 
+
+samje man dgein ab broo and no stork man.
+
+
+An broo dkeho re mujhe na re es settisg ke na re bxo ke start m re icons chaiye re an diocn pe shape bhi ho re like ek eg ke liye ek app ka scrhsor bhej dunga dkeh leen re wagira broo similapr inprirtaing lene oajy re baki palya nd Storage ka dkeh lena tum.
+
+
+And ka plauee m subtiel k mai bata hu man so preview dikhta h na re vo box ka size man vo thdo sa calculate karn ah broo mtalb ki ye app hamre screen ek size lega real and uss box ka ehi same resolution ka bnan dega re taki exact samja m aaye na broo ki ky rhage re subtiel exact ly kaise dikhe broo. and uapr m re horizontally and nech m bro poatit ka hoga re ha broo algs e re siph uapr nech left right ka alg hoag baki degin wagira to samehi range dono ke re ek hi jagah broo. and un boxex m na re img dalo man taki broo subtiel ka shadow etc ka bhi se dikhe previow m samjhe broo.
+
+see downloedes :
+
+ <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none">
+		<path fill="currentColor" d="M22.24 13.6c0 2.43 0 3.65-.51 4.56a4 4 0 0 1-1.53 1.53c-.91.51-2.13.51-4.56.51H9.76c-3.77 0-5.66 0-6.83-1.17s-1.17-3.06-1.17-6.83V7.5a3.7 3.7 0 0 1 3.7-3.7h.8c.97 0 1.46 0 1.93.11a4 4 0 0 1 .86.32c.43.21.8.53 1.54 1.17c.75.63 1.12.95 1.55 1.16a4 4 0 0 0 .86.32c.47.11.96.11 1.93.11h.7c2.44 0 3.66 0 4.57.52a4 4 0 0 1 1.53 1.53c.51.9.51 2.12.51 4.56" opacity=".2" />
+		<path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M4.32 3.93H6.5c.65 0 .97 0 1.28.05a4 4 0 0 1 1.61.63c.26.17.5.4.97.83c.47.44.7.66.97.84a4 4 0 0 0 1.61.63c.3.05.63.05 1.28.05h1.39c2.45 0 3.67 0 4.59.52a4 4 0 0 1 1.51 1.51c.52.92.52 2.14.52 4.6c0 2.44 0 3.66-.52 4.58a4 4 0 0 1-1.51 1.51c-.92.52-2.14.52-4.59.52H9.76c-3.77 0-5.66 0-6.83-1.17s-1.17-3.06-1.17-6.83V6.5a2.56 2.56 0 0 1 2.56-2.56m7.65 6.56v5.83" />
+		<path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="m14.94 14.85l-.14.14c-1.33 1.33-2 2-2.83 2s-1.5-.67-2.83-2L9 14.85" />
+	</g>
+</svg>
+
+
+Download:
+
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 16 16">
+	<path d="M0 0h16v16H0z" fill="none" />
+	<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="m3.25 13.25h9m-8.5-6.5 4 3.5 4-3.5m-4-5v8.5" />
+</svg>
+
+
+
+
+filter add :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none">
+		<path fill="currentColor" d="M7.22 11.8L2.88 7.45c-.37-.38-.56-.57-.7-.8a2 2 0 0 1-.2-.49c-.07-.25-.07-.52-.07-1.05c0-1.23 0-1.84.26-2.3a2 2 0 0 1 .76-.75C3.39 1.8 4 1.8 5.23 1.8h13.62c1.23 0 1.84 0 2.3.26a2 2 0 0 1 .76.75c.25.46.25 1.07.25 2.3c0 .53 0 .8-.06 1.05a2 2 0 0 1-.2.5c-.14.22-.33.41-.7.79l-4.34 4.33c-.58.58-.86.87-1.02 1.24c-.15.36-.15.77-.15 1.6v2.13c0 .76 0 1.13-.13 1.47l-.12.28a4 4 0 0 1-1.05 1.04c-2.32 1.97-3.49 2.95-4.47 2.71a2 2 0 0 1-.72-.33c-.81-.6-.81-2.12-.81-5.17v-2.14c0-.82 0-1.23-.15-1.6c-.16-.36-.45-.65-1.02-1.23" opacity=".2" />
+		<path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M22.16 4.66a2.86 2.86 0 0 0-2.85-2.85H4.67a3 3 0 0 0-2.75 2.75v.81a3 3 0 0 0 .79 1.91l.17.18l3.75 3.75c.87.86 1.3 1.3 1.53 1.85s.23 1.16.23 2.39v1.95c0 2.48 0 3.72.56 4.3a2 2 0 0 0 1.3.61c.8.06 1.76-.74 3.65-2.34l.24-.2c.48-.4.71-.6.9-.84a3 3 0 0 0 .6-1.27c.05-.3.05-.6.05-1.23m-1.05-5.8h7.24m-3.62 3.62V7.01" />
+	</g>
+</svg>
+
+
+filtered : [ take the filter ad icon and there is a plus sign made in the right bottom remoev that and right number etc 1-9 so that kiten fikte honge utna number likha hoga wha pe.]
+
+
+Adjust : [ for now it's facing down so take the icon below and rotate it 45 degree ]
+
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 12 12">
+	<path d="M0 0h12v12H0z" fill="none" />
+	<g fill="none" stroke="currentColor">
+		<circle cx="8.5" cy="7" r="1.5" />
+		<circle cx="3.5" cy="5" r="1.5" />
+		<path stroke-linecap="round" d="M3.5.5v1m0 7v3m5-11v3m0 7v1" />
+	</g>
+</svg>
+
+
+Movie : 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none">
+		<path fill="currentColor" d="M2.67 16c0-2.2 0-3.3.55-4.09a3 3 0 0 1 .72-.72c.78-.55 1.88-.55 4.08-.55h7.96c2.2 0 3.3 0 4.08.55a3 3 0 0 1 .72.72c.55.78.55 1.88.55 4.08s0 3.3-.55 4.08a3 3 0 0 1-.72.72c-.78.55-1.88.55-4.08.55H8.02c-2.2 0-3.3 0-4.08-.55a3 3 0 0 1-.72-.72c-.55-.78-.55-1.88-.55-4.08m.61-7.24c-.24-.92-.36-1.38-.16-1.74c.21-.36.67-.48 1.6-.72l1.42-.37c1.49-.38 2.23-.58 2.64-.17c.4.41.2 1.16-.2 2.64c-.15.52-.22.77-.4.96c-.17.18-.42.26-.93.42l-1.4.45c-.94.3-1.4.46-1.78.25c-.38-.2-.5-.68-.76-1.63z" opacity=".2" />
+		<path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M8.02 21.34h7.96c2.2 0 3.3 0 4.08-.55a3 3 0 0 0 .72-.72c.55-.78.55-1.88.55-4.08s0-3.3-.55-4.08a3 3 0 0 0-.72-.72c-.78-.55-1.88-.55-4.08-.55H8.02c-2.2 0-3.3 0-4.08.55a3 3 0 0 0-.72.72c-.55.78-.55 1.88-.55 4.08s0 3.3.55 4.08a3 3 0 0 0 .72.72c.78.55 1.88.55 4.08.55" />
+		<path fill="currentColor" d="M21.05 4.08c.24.92.37 1.38.16 1.74s-.67.48-1.6.72l-1.42.37c-1.49.39-2.23.58-2.63.17c-.41-.41-.2-1.15.2-2.64c.14-.51.21-.77.39-.95c.17-.19.42-.27.93-.43l1.4-.45c.94-.3 1.4-.45 1.78-.25s.5.68.76 1.64z" opacity=".2" />
+		<path stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="m5.63 10.4l13.86-3.7a4 4 0 0 0 1.1-.39c.36-.25.6-.66.64-1.1c.02-.27-.06-.56-.22-1.15a4 4 0 0 0-.38-1.1a1.5 1.5 0 0 0-1.12-.64c-.25-.02-.55.06-1.14.21L4.51 6.25c-.59.16-.88.24-1.1.38c-.36.26-.6.67-.64 1.12c-.02.25.06.55.22 1.14s.24.88.38 1.1c.26.36.67.6 1.12.64c.25.02.55-.06 1.14-.22M9.4 5.02L8.12 9.5m7.77-6.12L14.6 7.85" />
+	</g>
+</svg>
+
+
+Tv : 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5">
+		<rect width="18.5" height="12.5" x="2.75" y="6.25" rx="2.5" />
+		<path d="M8.25 2.75L12 6.25l3.75-3.5m-7.5 18.5h7.5" />
+	</g>
+</svg>
+
+
+
+Anime :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="currentColor" d="M17.813 4.653h.854q2.266.08 3.773 1.574Q23.946 7.72 24 9.987v7.36q-.054 2.266-1.56 3.773c-1.506 1.507-2.262 1.524-3.773 1.56H5.333q-2.266-.054-3.773-1.56C.053 19.614.036 18.858 0 17.347v-7.36q.054-2.267 1.56-3.76t3.773-1.574h.774l-1.174-1.12a1.23 1.23 0 0 1-.373-.906q0-.534.373-.907l.027-.027q.4-.373.92-.373t.92.373L9.653 4.44q.107.106.187.213h4.267a.8.8 0 0 1 .16-.213l2.853-2.747q.4-.373.92-.373c.347 0 .662.151.929.4s.391.551.391.907q0 .532-.373.906zM5.333 7.24q-1.12.027-1.88.773q-.76.748-.786 1.894v7.52q.026 1.146.786 1.893t1.88.773h13.334q1.12-.026 1.88-.773t.786-1.893v-7.52q-.026-1.147-.786-1.894t-1.88-.773zM8 11.107q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q0-.56.386-.947q.387-.386.947-.386m8 0q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q.025-.586.4-.96q.373-.373.933-.373" />
+</svg>
+
+
+Live :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5">
+		<rect width="18.5" height="9.5" x="2.75" y="9.25" rx="2.5" />
+		<path d="m11.02 12.3l2.46 1.4q.52.3 0 .6l-2.46 1.4q-.52.3-.52-.3v-2.8q0-.6.52-.3m-3.77 6.45v2.5m9.5-2.5v2.5M10 6.5a3 3 0 0 1 4 0M8 4.27a6 6 0 0 1 8 0" />
+	</g>
+</svg>
+
+
+Quality:
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5">
+		<rect width="18.5" height="9.5" x="2.75" y="9.25" rx="2.5" />
+		<path d="m11.02 12.3l2.46 1.4q.52.3 0 .6l-2.46 1.4q-.52.3-.52-.3v-2.8q0-.6.52-.3m-3.77 6.45v2.5m9.5-2.5v2.5M10 6.5a3 3 0 0 1 4 0M8 4.27a6 6 0 0 1 8 0" />
+	</g>
+</svg>
+
+
+Audio wave :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M3.75 10.5v3m2.75-6v9m5.5-8v7M17.5 7v10m2.75-7v4m-11-9.25v14.5m5.5-15.5v16.5" />
+</svg>
+
+
+caption : 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 32 32">
+	<path d="M0 0h32v32H0z" fill="none" />
+	<path fill="currentColor" d="M19 17h6v2h-6zm-8 0h6v2h-6zm-5 0h3v2H6zm16-4h4v2h-4zm-9 0h7v2h-7zm-7 0h5v2H6z" />
+	<path fill="currentColor" d="M17.736 30L16 29l4-7h6a1.997 1.997 0 0 0 2-2V8a1.997 1.997 0 0 0-2-2H6a1.997 1.997 0 0 0-2 2v12a1.997 1.997 0 0 0 2 2h9v2H6a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4h20a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4h-4.835Z" />
+</svg>
+
+
+speed :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="currentColor" d="m20.38 8.57l-1.23 1.85a8 8 0 0 1-.22 7.58H5.07A8 8 0 0 1 15.58 6.85l1.85-1.23A10 10 0 0 0 3.35 19a2 2 0 0 0 1.72 1h13.85a2 2 0 0 0 1.74-1a10 10 0 0 0-.27-10.44z" />
+	<path fill="currentColor" d="M10.59 15.41a2 2 0 0 0 2.83 0l5.66-8.49l-8.49 5.66a2 2 0 0 0 0 2.83" />
+</svg>
+
+
+full screen enter :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 3H20.5C20.77614 3 21 3.22386 21 3.5V10M14 10L20.4 3.6M10 21H3.5C3.22386 21 3 20.77614 3 20.5V14M10 14L3.6 20.4" />
+</svg>
+
+library: 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 32 32">
+	<path d="M0 0h32v32H0z" fill="none" />
+	<path fill="currentColor" d="M13 15v8l7-4z" />
+	<path fill="currentColor" d="M26 28H6a2 2 0 0 1-2-2V12a2 2 0 0 1 2-2h20a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2M6 12v14h20V12Zm0-6h20v2H6zm2-4h16v2H8z" />
+</svg>
+
+
+
+library filled :
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 32 32">
+	<path d="M0 0h32v32H0z" fill="none" />
+	<path fill="none" d="M13 15v8l7-4z" />
+	<path fill="currentColor" d="M26 10H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h20a2 2 0 0 0 2-2V12a2 2 0 0 0-2-2M13 23v-8l7 4ZM6 6h20v2H6zm2-4h16v2H8z" />
+</svg>
+
+
+Home 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="currentColor" d="m21.55 8.17l-9-6c-.34-.22-.77-.22-1.11 0l-8.99 6c-.28.19-.45.5-.45.83v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-.33-.17-.65-.45-.83M4 20V9.54l8-5.33l8 5.33V20z" />
+	<path fill="currentColor" d="M6 16h12v2H6z" />
+</svg>
+
+
+home filled 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<path fill="currentColor" d="m21.55 8.17l-9-6c-.34-.22-.77-.22-1.11 0l-8.99 6c-.28.19-.45.5-.45.83v11c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V9c0-.33-.17-.65-.45-.83M18 18H6v-2h12z" />
+</svg>
+
+
+appearance : 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none" stroke="currentColor" stroke-linecap="square" stroke-miterlimit="3.5" stroke-width="1.5">
+		<path d="M12 2.5c-5.25 0-9.5 4.25-9.5 9.5s4.25 9.5 9.5 9.5c1.5 0 2-1 2-2c0-1.5-1-2-1-3.25c0-1 .75-1.75 2-1.75h2c2.5 0 4.5-2 4.5-4.5c0-4.25-4.25-7.5-9.5-7.5Z" />
+		<path fill="currentColor" d="M6.5 12a1 1 0 1 0 2 0a1 1 0 1 0-2 0ZM8 7.5a1 1 0 1 0 2 0a1 1 0 1 0-2 0Zm5-1a1 1 0 1 0 2 0a1 1 0 1 0-2 0Zm3.5 3a1 1 0 1 0 2 0a1 1 0 1 0-2 0Z" />
+	</g>
+</svg>
+
+
+theme 
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 48 48">
+	<path d="M0 0h48v48H0z" fill="none" />
+	<path fill="currentColor" stroke="currentColor" stroke-linejoin="round" stroke-width="4" d="M18 6a6 6 0 0 0 12 0h5.455L42 15.818l-5.727 4.91V42H11.727V20.727L6 15.818L12.546 6z" />
+</svg>
+
+
+star
+
+<svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+	<path d="M0 0h24v24H0z" fill="none" />
+	<g fill="none">
+		<g clip-path="url(#SVGwDJxaeOQ)">
+			<path fill="currentColor" d="M21.95 10.605a1.75 1.75 0 0 1-.5.86l-3.3 3.22a.4.4 0 0 0-.08.12a.3.3 0 0 0 0 .14l.78 4.56c.065.336.03.684-.1 1a1.65 1.65 0 0 1-.61.77a1.83 1.83 0 0 1-.92.35h-.13a1.8 1.8 0 0 1-.84-.21l-4.1-2.14a.28.28 0 0 0-.28 0l-4.1 2.15a1.9 1.9 0 0 1-1 .21a1.83 1.83 0 0 1-.93-.35a1.75 1.75 0 0 1-.61-.78a1.8 1.8 0 0 1-.1-1l.78-4.55a.23.23 0 0 0 0-.14a.4.4 0 0 0-.07-.12l-3.3-3.24a1.8 1.8 0 0 1-.49-.85a1.75 1.75 0 0 1 0-1a1.81 1.81 0 0 1 1.49-1.21l4.5-.66a.18.18 0 0 0 .12-.05a.3.3 0 0 0 .09-.11l2.1-4.18c.143-.3.369-.553.65-.73a1.79 1.79 0 0 1 2.57.74l2.08 4.16a.4.4 0 0 0 .1.12a.2.2 0 0 0 .13.05l4.57.66c.332.05.644.192.9.41c.251.217.441.496.55.81c.106.32.124.662.05.99" />
+		</g>
+		<defs>
+			<clipPath id="SVGwDJxaeOQ">
+				<path fill="#fff" d="M2 2.395h20v19.21H2z" />
+			</clipPath>
+		</defs>
+	</g>
+</svg>
+
+

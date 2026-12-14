@@ -1,8 +1,6 @@
 package com.xtsream.app.ui.screens.meta
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -28,8 +26,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.xtsream.app.ui.components.AppIcons
+import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.buildCoilRequest
+import com.xtsream.app.ui.components.glassBlurSource
+import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.provider.data.MetaEpisodeItem
 import com.xtsream.provider.data.MetaUiData
 
 @Composable
@@ -94,11 +96,181 @@ internal fun MetaTopBanner(
     }
 }
 
+/**
+ * Full-bleed frosted blur overlay over Hero Banner when 0 stream servers are found.
+ */
+@Composable
+internal fun MetaUnavailableBannerOverlay(
+    meta: MetaUiData,
+    episode: MetaEpisodeItem?,
+    fallbackPoster: String?,
+    bannerHeight: Dp,
+    blurRadiusDp: Float,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val bannerGlassState = rememberGlassBlurState()
+    val heroImg = meta.backgroundUrl ?: meta.posterUrl ?: fallbackPoster
+    val cardThumb = episode?.posterUrl ?: meta.posterUrl ?: heroImg
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(bannerHeight)
+            .background(AppColors.Background)
+            .testTag("meta_unavailable_banner_overlay")
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .glassBlurSource(bannerGlassState)
+                .background(AppColors.Background)
+        ) {
+            if (!heroImg.isNullOrBlank()) {
+                AsyncImage(
+                    model = buildCoilRequest(context, heroImg, meta.posterHeaders),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(AppColors.Background.copy(alpha = 0.25f))
+            )
+        }
+
+        GlassBackdropBox(
+            glassState = bannerGlassState,
+            blurRadiusDp = blurRadiusDp,
+            tintColor = AppColors.NavBarBg.copy(alpha = 0.62f),
+            borderColor = null,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .clickable { onBack() }
+                        .testTag("meta_unavailable_back_button"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.ChevronBack,
+                        contentDescription = "Close unavailable overlay",
+                        tint = AppColors.TextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                        .padding(top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(if (episode?.posterUrl != null) 118.dp else 72.dp)
+                            .aspectRatio(if (episode?.posterUrl != null) 16f / 9f else 2f / 3f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppColors.SurfaceCard),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (!cardThumb.isNullOrBlank()) {
+                            AsyncImage(
+                                model = buildCoilRequest(context, cardThumb, meta.posterHeaders),
+                                contentDescription = meta.title,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else {
+                            Icon(
+                                imageVector = AppIcons.Movie,
+                                contentDescription = null,
+                                tint = AppColors.TextMuted,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val displayTitle = episode?.let { ep ->
+                            if (ep.number != null && !ep.title.startsWith("Episode", ignoreCase = true)) {
+                                "${ep.number}. ${ep.title}"
+                            } else ep.title
+                        } ?: meta.title
+                        Text(
+                            text = displayTitle,
+                            color = AppColors.TextPrimary,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            lineHeight = 19.sp
+                        )
+
+                        val epInfo = if (episode != null) {
+                            val s = episode.season?.takeIf { it > 0 }?.let { "S${it.toString().padStart(2, '0')}" }
+                            val e = episode.number?.takeIf { it >= 0 }?.let { "E${it.toString().padStart(2, '0')}" }
+                            val se = listOfNotNull(s, e).joinToString("").takeIf { it.isNotBlank() }
+                            val rt = episode.runTime?.takeIf { it > 0 }?.let { "${it}m" }
+                            listOfNotNull(se, rt).joinToString(" · ")
+                        } else {
+                            listOfNotNull(
+                                meta.year?.takeIf { it > 0 }?.toString(),
+                                meta.durationMinutes?.takeIf { it > 0 }?.let { "${it}m" }
+                            ).joinToString(" · ")
+                        }
+                        if (epInfo.isNotBlank()) {
+                            Text(
+                                text = epInfo,
+                                color = AppColors.TextSecondary,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(2.dp))
+
+                        Text(
+                            text = if (episode != null) "This episode is not available" else "No servers available",
+                            color = AppColors.Danger,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 internal fun MetaTitleAndActions(
     meta: MetaUiData,
     isSaved: Boolean,
     hasEpisodes: Boolean,
+    activeStreamLabel: String? = null,
+    isStreamExpanded: Boolean = false,
+    onExpandStreams: () -> Unit = {},
     onToggleWatchlist: () -> Unit,
     onOpenDescription: () -> Unit,
     onSeeDownloads: () -> Unit,
@@ -202,6 +374,16 @@ internal fun MetaTitleAndActions(
                 }
             }
 
+            if (activeStreamLabel != null) {
+                MetaCurvedActionButton(
+                    icon = AppIcons.Play,
+                    label = activeStreamLabel,
+                    filled = isStreamExpanded,
+                    tag = "meta_action_active_stream_button",
+                    onClick = onExpandStreams
+                )
+            }
+
             MetaCurvedActionButton(
                 icon = if (isSaved) AppIcons.Bookmark else AppIcons.BookmarkBorder,
                 label = if (isSaved) "Saved" else "Save",
@@ -219,7 +401,7 @@ internal fun MetaTitleAndActions(
             )
 
             MetaCurvedActionButton(
-                icon = AppIcons.FolderOpen,
+                icon = AppIcons.SeeDownloads,
                 label = "See Downloads",
                 filled = false,
                 tag = "meta_action_see_downloads_button",
@@ -230,18 +412,19 @@ internal fun MetaTitleAndActions(
 }
 
 @Composable
-private fun MetaCurvedActionButton(
+internal fun MetaCurvedActionButton(
     icon: ImageVector,
     label: String,
     filled: Boolean,
     tag: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     val bgColor = if (filled) AppColors.Primary else AppColors.SurfaceCard
     val contentColor = if (filled) AppColors.OnPrimary else AppColors.TextPrimary
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(50))
             .background(bgColor)

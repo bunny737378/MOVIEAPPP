@@ -267,7 +267,6 @@ internal fun RepositoryFlatItem(
                     .fillMaxWidth()
                     .background(AppColors.Surface)
             ) {
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.BorderSubtle)
                 if (isLoading && plugins.isEmpty()) {
                     Row(
                         modifier = Modifier
@@ -481,11 +480,6 @@ internal fun SitePluginFlatRow(
                 }
             }
         }
-        HorizontalDivider(
-            modifier = Modifier.padding(start = 62.dp, end = 14.dp),
-            thickness = 0.5.dp,
-            color = AppColors.BorderSubtle
-        )
     }
 }
 

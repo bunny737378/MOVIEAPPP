@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -19,7 +18,6 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,7 +25,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -39,12 +39,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
@@ -53,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 internal fun SleekSeekBar(
@@ -62,7 +62,8 @@ internal fun SleekSeekBar(
     onSeek: (Long) -> Unit,
     onScrubbingChange: (Boolean) -> Unit,
     onPreviewSeek: (Long, Float, Boolean) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    flushBottom: Boolean = false
 ) {
     val accent = MaterialTheme.colorScheme.secondary
     val safeDuration = durationMs.coerceAtLeast(1L)
@@ -78,12 +79,12 @@ internal fun SleekSeekBar(
     val bufferedFraction = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
     val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 6.5.dp else 3.8.dp,
+        targetValue = if (isDragging) 6.5.dp else if (flushBottom) 3.4.dp else 3.8.dp,
         animationSpec = tween(durationMillis = 140),
         label = "seekbar_track_height"
     )
     val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.45f else 1.0f,
+        targetValue = if (isDragging) 1.42f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -94,7 +95,7 @@ internal fun SleekSeekBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(28.dp)
+            .height(if (flushBottom) 22.dp else 28.dp)
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
@@ -137,56 +138,100 @@ internal fun SleekSeekBar(
                 }
             }
             .testTag("player_seek_slider"),
-        contentAlignment = Alignment.CenterStart
+        contentAlignment = if (flushBottom) Alignment.BottomStart else Alignment.CenterStart
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(trackHeight)
+                .height(if (flushBottom) 16.dp else trackHeight)
         ) {
-            val h = size.height
-            val corner = CornerRadius(h / 2f, h / 2f)
+            val th = trackHeight.toPx()
+            val baseThumbRadius = 6.5.dp.toPx() * thumbScale
+            val centerY = if (flushBottom) {
+                (size.height - th / 2f).coerceAtMost(size.height - baseThumbRadius * 0.45f)
+            } else {
+                size.height / 2f
+            }
+            val topY = (centerY - th / 2f).coerceIn(0f, (size.height - th).coerceAtLeast(0f))
+            val corner = if (flushBottom) CornerRadius.Zero else CornerRadius(th / 2f, th / 2f)
+
             drawRoundRect(
                 color = Color.White.copy(alpha = 0.24f),
-                topLeft = Offset.Zero,
-                size = size,
+                topLeft = Offset(0f, topY),
+                size = Size(size.width, th),
                 cornerRadius = corner
             )
             if (bufferedFraction > 0f) {
                 drawRoundRect(
                     color = Color.White.copy(alpha = 0.42f),
-                    topLeft = Offset.Zero,
-                    size = Size(size.width * bufferedFraction, h),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width * bufferedFraction, th),
                     cornerRadius = corner
                 )
             }
             if (progressFraction > 0f) {
                 drawRoundRect(
                     color = accent,
-                    topLeft = Offset.Zero,
-                    size = Size(size.width * progressFraction, h),
+                    topLeft = Offset(0f, topY),
+                    size = Size(size.width * progressFraction, th),
                     cornerRadius = corner
                 )
             }
-            val baseThumbRadius = 5.4.dp.toPx() * thumbScale
             val thumbCenterX = (size.width * progressFraction)
                 .coerceIn(baseThumbRadius, (size.width - baseThumbRadius).coerceAtLeast(baseThumbRadius))
+            val thumbY = topY + th / 2f
             if (isDragging) {
                 drawCircle(
                     color = accent.copy(alpha = 0.28f),
-                    radius = baseThumbRadius * 1.65f,
-                    center = Offset(thumbCenterX, h / 2f)
+                    radius = baseThumbRadius * 1.55f,
+                    center = Offset(thumbCenterX, thumbY)
                 )
             }
-            drawCircle(
-                color = Color.White,
-                radius = baseThumbRadius,
-                center = Offset(thumbCenterX, h / 2f)
-            )
+            // Single clean filled thumb without any outer ring/stroke
             drawCircle(
                 color = accent,
-                radius = baseThumbRadius * 0.56f,
-                center = Offset(thumbCenterX, h / 2f)
+                radius = baseThumbRadius,
+                center = Offset(thumbCenterX, thumbY)
+            )
+        }
+    }
+}
+
+@Composable
+internal fun PortraitEdgeProgressBar(
+    positionMs: Long,
+    bufferedMs: Long,
+    durationMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.secondary
+    val safeDuration = durationMs.coerceAtLeast(1L)
+    val progressFraction = (positionMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .testTag("player_portrait_edge_progress")
+    ) {
+        drawRect(
+            color = Color.White.copy(alpha = 0.22f),
+            topLeft = Offset.Zero,
+            size = size
+        )
+        if (bufferedFraction > 0f) {
+            drawRect(
+                color = Color.White.copy(alpha = 0.42f),
+                topLeft = Offset.Zero,
+                size = Size(size.width * bufferedFraction, size.height)
+            )
+        }
+        if (progressFraction > 0f) {
+            drawRect(
+                color = accent,
+                topLeft = Offset.Zero,
+                size = Size(size.width * progressFraction, size.height)
             )
         }
     }
@@ -281,116 +326,130 @@ internal fun SlideSeekFloatingOverlay(
 }
 
 @Composable
-internal fun VolumeGesturePill(
+internal fun TopCenterVolumeHud(
     fraction: Float,
-    isLandscape: Boolean
+    glassContainer: PlayerGlassContainer,
+    modifier: Modifier = Modifier
 ) {
-    val clamped = fraction.coerceIn(0f, 1f)
-    val isMute = clamped <= 0.01f
-    val accent = if (clamped > 0.5f) Color(0xFFFFB86B) else Color(0xFF64A8FF)
-    GestureLevelIndicator(
-        fraction = clamped,
-        landscape = isLandscape,
-        icon = if (isMute) PlayerIcons.VolumeOff else PlayerIcons.VolumeUp,
-        tint = accent,
-        description = "Volume"
+    val totalFrac = fraction.coerceIn(0f, 2f)
+    val baseFrac = totalFrac.coerceIn(0f, 1f)
+    val boostFrac = (totalFrac - 1f).coerceIn(0f, 1f)
+    val isMute = totalFrac <= 0.01f
+    val isBoost = totalFrac > 1.01f
+    val pct = (totalFrac * 100f).roundToInt()
+
+    TopCenterGestureHudPill(
+        icon = when {
+            isMute -> PlayerIcons.VolumeOff
+            isBoost -> PlayerIcons.VolumeBoost
+            else -> PlayerIcons.VolumeUp
+        },
+        iconTint = if (isBoost) Color(0xFFFFB86B) else Color.White,
+        baseFraction = baseFrac,
+        boostFraction = boostFrac,
+        label = if (isBoost) "Boost $pct%" else "$pct%",
+        glassContainer = glassContainer,
+        modifier = modifier
     )
 }
 
 @Composable
-internal fun BrightnessGesturePill(
+internal fun TopCenterBrightnessHud(
     fraction: Float,
-    isLandscape: Boolean
+    glassContainer: PlayerGlassContainer,
+    modifier: Modifier = Modifier
 ) {
-    GestureLevelIndicator(
-        fraction = fraction.coerceIn(0f, 1f),
-        landscape = isLandscape,
+    val clamped = fraction.coerceIn(0.05f, 1f)
+    val pct = (clamped * 100f).roundToInt()
+
+    TopCenterGestureHudPill(
         icon = PlayerIcons.Brightness,
-        tint = Color.White,
-        description = "Brightness"
+        iconTint = Color.White,
+        baseFraction = clamped,
+        boostFraction = 0f,
+        label = "$pct%",
+        glassContainer = glassContainer,
+        modifier = modifier
     )
 }
 
 @Composable
-private fun GestureLevelIndicator(
-    fraction: Float,
-    landscape: Boolean,
+private fun TopCenterGestureHudPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    tint: Color,
-    description: String
+    iconTint: Color,
+    baseFraction: Float,
+    boostFraction: Float,
+    label: String,
+    glassContainer: PlayerGlassContainer,
+    modifier: Modifier = Modifier
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
+    val accent = MaterialTheme.colorScheme.secondary
+    val boostAccent = Color(0xFFFFB86B)
+    val pillShape = RoundedCornerShape(12.dp)
+
+    glassContainer(
+        modifier
+            .clip(pillShape)
+            .testTag("player_top_gesture_hud"),
+        pillShape
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = description,
-            tint = tint,
-            modifier = Modifier.size(if (landscape) 28.dp else 24.dp)
-        )
-        Spacer(modifier = Modifier.height(12.dp))
-        Canvas(
-            modifier = Modifier
-                .width(if (landscape) 8.dp else 6.dp)
-                .height(if (landscape) 112.dp else 92.dp)
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val radius = CornerRadius(size.width / 2f, size.width / 2f)
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.24f),
-                size = size,
-                cornerRadius = radius
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(19.dp)
             )
-            val activeHeight = size.height * fraction
-            if (activeHeight > 0f) {
+            Canvas(
+                modifier = Modifier
+                    .width(96.dp)
+                    .height(5.dp)
+            ) {
+                val r = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(
-                    color = Color(0xFF64A8FF),
-                    topLeft = Offset(0f, size.height - activeHeight),
-                    size = Size(size.width, activeHeight),
-                    cornerRadius = radius
+                    color = Color.White.copy(alpha = 0.24f),
+                    size = size,
+                    cornerRadius = r
                 )
+                if (baseFraction > 0f) {
+                    drawRoundRect(
+                        color = accent,
+                        size = Size(size.width * baseFraction.coerceIn(0f, 1f), size.height),
+                        cornerRadius = r
+                    )
+                }
+                if (boostFraction > 0f) {
+                    drawRoundRect(
+                        color = boostAccent,
+                        size = Size(size.width * boostFraction.coerceIn(0f, 1f), size.height),
+                        cornerRadius = r
+                    )
+                }
             }
+            Text(
+                text = label,
+                color = if (boostFraction > 0.01f) boostAccent else Color.White,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 internal fun SnoraLoadingIndicator(
     modifier: Modifier = Modifier,
     color: Color = Color.White
 ) {
-    val transition = rememberInfiniteTransition(label = "snora_loading")
-    val rotation by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = tween(900, easing = androidx.compose.animation.core.LinearEasing)
-        ),
-        label = "snora_loading_rotation"
+    LoadingIndicator(
+        modifier = modifier,
+        color = color
     )
-    Canvas(modifier = modifier) {
-        val stroke = size.minDimension * 0.095f
-        drawArc(
-            color = color.copy(alpha = 0.24f),
-            startAngle = 0f,
-            sweepAngle = 360f,
-            useCenter = false,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                stroke,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round
-            )
-        )
-        drawArc(
-            color = color,
-            startAngle = rotation,
-            sweepAngle = 250f,
-            useCenter = false,
-            style = androidx.compose.ui.graphics.drawscope.Stroke(
-                stroke,
-                cap = androidx.compose.ui.graphics.StrokeCap.Round
-            )
-        )
-    }
 }
 
 internal fun formatDurationMs(ms: Long): String {

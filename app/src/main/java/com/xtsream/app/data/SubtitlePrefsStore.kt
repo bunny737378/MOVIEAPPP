@@ -16,6 +16,10 @@ object SubtitlePrefsStore {
     private const val KEY_BOLD = "sub_bold"
     private const val KEY_EDGE_SHADOW = "sub_edge_shadow"
     private const val KEY_BOTTOM_OFFSET = "sub_bottom_offset_dp"
+    private const val KEY_LANDSCAPE_BOTTOM = "sub_landscape_bottom_dp"
+    private const val KEY_LANDSCAPE_HORIZ = "sub_landscape_horiz_dp"
+    private const val KEY_PORTRAIT_BOTTOM = "sub_portrait_bottom_dp"
+    private const val KEY_PORTRAIT_HORIZ = "sub_portrait_horiz_dp"
 
     private var prefs: SharedPreferences? = null
 
@@ -26,6 +30,7 @@ object SubtitlePrefsStore {
         if (prefs != null) return
         val sp = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = sp
+        val legacyBottom = sp.getFloat(KEY_BOTTOM_OFFSET, 18f).coerceIn(6f, 56f)
         _subtitleStyle.value = PlayerSubtitleStyle(
             fontSizeSp = sp.getFloat(KEY_FONT_SIZE, 17f).coerceIn(12f, 28f),
             textColorArgb = sp.getLong(KEY_TEXT_COLOR, 0xFFFFFFFFL),
@@ -33,7 +38,11 @@ object SubtitlePrefsStore {
             backgroundAlpha = sp.getFloat(KEY_BG_ALPHA, 0.45f).coerceIn(0f, 0.90f),
             bold = sp.getBoolean(KEY_BOLD, false),
             edgeShadow = sp.getBoolean(KEY_EDGE_SHADOW, true),
-            bottomPaddingDp = sp.getFloat(KEY_BOTTOM_OFFSET, 18f).coerceIn(6f, 48f)
+            bottomPaddingDp = legacyBottom,
+            landscapeBottomDp = sp.getFloat(KEY_LANDSCAPE_BOTTOM, legacyBottom.coerceIn(4f, 64f)).coerceIn(4f, 64f),
+            landscapeHorizontalOffsetDp = sp.getFloat(KEY_LANDSCAPE_HORIZ, 0f).coerceIn(-64f, 64f),
+            portraitBottomDp = sp.getFloat(KEY_PORTRAIT_BOTTOM, 14f).coerceIn(4f, 64f),
+            portraitHorizontalOffsetDp = sp.getFloat(KEY_PORTRAIT_HORIZ, 0f).coerceIn(-64f, 64f)
         )
     }
 
@@ -42,7 +51,11 @@ object SubtitlePrefsStore {
             s.copy(
                 fontSizeSp = s.fontSizeSp.coerceIn(12f, 28f),
                 backgroundAlpha = s.backgroundAlpha.coerceIn(0f, 0.90f),
-                bottomPaddingDp = s.bottomPaddingDp.coerceIn(6f, 48f)
+                bottomPaddingDp = s.landscapeBottomDp.coerceIn(4f, 64f),
+                landscapeBottomDp = s.landscapeBottomDp.coerceIn(4f, 64f),
+                landscapeHorizontalOffsetDp = s.landscapeHorizontalOffsetDp.coerceIn(-64f, 64f),
+                portraitBottomDp = s.portraitBottomDp.coerceIn(4f, 64f),
+                portraitHorizontalOffsetDp = s.portraitHorizontalOffsetDp.coerceIn(-64f, 64f)
             )
         }
         _subtitleStyle.value = next
@@ -53,7 +66,11 @@ object SubtitlePrefsStore {
             ?.putFloat(KEY_BG_ALPHA, next.backgroundAlpha)
             ?.putBoolean(KEY_BOLD, next.bold)
             ?.putBoolean(KEY_EDGE_SHADOW, next.edgeShadow)
-            ?.putFloat(KEY_BOTTOM_OFFSET, next.bottomPaddingDp)
+            ?.putFloat(KEY_BOTTOM_OFFSET, next.landscapeBottomDp)
+            ?.putFloat(KEY_LANDSCAPE_BOTTOM, next.landscapeBottomDp)
+            ?.putFloat(KEY_LANDSCAPE_HORIZ, next.landscapeHorizontalOffsetDp)
+            ?.putFloat(KEY_PORTRAIT_BOTTOM, next.portraitBottomDp)
+            ?.putFloat(KEY_PORTRAIT_HORIZ, next.portraitHorizontalOffsetDp)
             ?.apply()
     }
 

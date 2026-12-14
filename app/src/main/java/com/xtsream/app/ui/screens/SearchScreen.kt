@@ -41,6 +41,8 @@ import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.EmptyNoProvidersView
 import com.xtsream.app.ui.components.ErrorStateView
+import com.xtsream.app.ui.components.FilterActionIcon
+import com.xtsream.app.ui.components.GridDisplayMode
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.MediaListRowCard
@@ -103,6 +105,10 @@ fun SearchScreen(
         allLoadedItems.any { it.hasSub || it.hasDub }
     }
     val canShowFilterButton = allLoadedItems.isNotEmpty() || state.filters.isActive
+    val singleHasAnyTitles = remember(state.singleProviderItems) {
+        state.singleProviderItems.isEmpty() || state.singleProviderItems.any { it.title.isNotBlank() }
+    }
+    val effectiveMode = if (!singleHasAnyTitles) GridDisplayMode.GRID_NO_TITLE else state.displayMode
 
     val selectedProviderDisplayName = remember(state.selectedProviderKey, loadedProviders) {
         state.selectedProviderKey?.let { key ->
@@ -190,42 +196,33 @@ fun SearchScreen(
 
             if (loadedProviders.isNotEmpty() && canShowFilterButton) {
                 Spacer(modifier = Modifier.width(4.dp))
-                Box {
-                    IconButton(
-                        onClick = { showFilterSheet = true },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("search_filter_button")
-                    ) {
-                        Icon(
-                            imageVector = AppIcons.Tune,
-                            contentDescription = "Filters",
-                            tint = if (state.filters.isActive) AppColors.Gold else AppColors.TextPrimary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    if (state.filters.isActive) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(top = 8.dp, end = 8.dp)
-                                .size(7.dp)
-                                .clip(CircleShape)
-                                .background(AppColors.Gold)
-                        )
-                    }
+                IconButton(
+                    onClick = { showFilterSheet = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("search_filter_button")
+                ) {
+                    FilterActionIcon(
+                        activeCount = state.filters.activeCount,
+                        tint = if (state.filters.isActive) AppColors.Gold else AppColors.TextPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
 
-            if (state.selectedProviderKey != null && state.hasSearched) {
+            if (state.selectedProviderKey != null && state.hasSearched && singleHasAnyTitles) {
                 IconButton(
-                    onClick = { searchViewModel.toggleLayoutMode() },
+                    onClick = { searchViewModel.toggleLayoutMode(allowListAndTitle = true) },
                     modifier = Modifier
                         .size(40.dp)
                         .testTag("search_layout_toggle_button")
                 ) {
                     Icon(
-                        imageVector = if (state.isGridView) AppIcons.ViewList else AppIcons.GridView,
+                        imageVector = when (effectiveMode) {
+                            GridDisplayMode.GRID_NO_TITLE -> AppIcons.GridView
+                            GridDisplayMode.GRID_WITH_TITLE -> AppIcons.ViewAgenda
+                            GridDisplayMode.LIST_ROW -> AppIcons.ViewList
+                        },
                         contentDescription = "Toggle layout",
                         tint = AppColors.Primary,
                         modifier = Modifier.size(21.dp)
@@ -260,7 +257,7 @@ fun SearchScreen(
                 )
             }
         }
-        HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Active Filter Summary Bar (only shown when at least one filter is active)
         ActiveFilterSummaryBar(
@@ -314,11 +311,6 @@ fun SearchScreen(
                                     )
                                 }
                             }
-                            HorizontalDivider(
-                                modifier = Modifier.padding(start = 48.dp, end = 16.dp),
-                                thickness = 0.5.dp,
-                                color = AppColors.Divider
-                            )
                         }
                     }
                 } else if (state.selectedProviderKey != null && state.quickSuggestions.isNotEmpty()) {
@@ -482,7 +474,7 @@ fun SearchScreen(
             else -> {
                 if (filteredSingleItems.isEmpty() && !state.isSearching && state.filters.isActive) {
                     NoFilterMatchesView(onReset = { searchViewModel.resetFilters() })
-                } else if (state.isGridView) {
+                } else if (effectiveMode == GridDisplayMode.GRID_NO_TITLE || effectiveMode == GridDisplayMode.GRID_WITH_TITLE) {
                     val gridState = rememberLazyGridState()
                     val shouldLoadMore by remember {
                         derivedStateOf {
@@ -503,7 +495,12 @@ fun SearchScreen(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         gridItemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
-                            PosterCard(item = item, modifier = Modifier.fillMaxWidth(), onClick = { bounds -> onMediaClick(item, bounds) })
+                            PosterCard(
+                                item = item,
+                                showTitle = effectiveMode == GridDisplayMode.GRID_WITH_TITLE,
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { bounds -> onMediaClick(item, bounds) }
+                            )
                         }
                         if (state.isLoadingMore) {
                             item(span = { GridItemSpan(3) }) {

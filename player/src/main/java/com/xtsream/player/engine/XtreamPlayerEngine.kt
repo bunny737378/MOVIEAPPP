@@ -1,6 +1,7 @@
 package com.xtsream.player.engine
 
 import android.content.Context
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.util.Log
 import android.view.Surface
@@ -111,6 +112,11 @@ class XtreamPlayerEngine(
     private var currentTracksSnapshot: Tracks = Tracks.EMPTY
     private var loadedSourceId: String? = null
     private var attachedSubUrls: Set<String> = emptySet()
+    private var userDisabledSubtitlesForSource: Boolean = false
+    private var autoSelectedSubSourceId: String? = null
+
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     // FFmpeg / libmpv fallback state
     private var activeSurface: Surface? = null
@@ -208,6 +214,7 @@ class XtreamPlayerEngine(
                             MPVLib.setPropertyDouble("speed", _uiState.value.playbackSpeed.toDouble())
                             MPVLib.setPropertyBoolean("pause", !ffmpegPendingPlay)
                         }
+                        applyLoudnessBoost()
                         _uiState.update {
                             it.copy(
                                 isPrepared = true,
@@ -315,6 +322,11 @@ class XtreamPlayerEngine(
                 _uiState.update { it.copy(playbackSpeed = playbackParameters.speed) }
             }
 
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                applyLoudnessBoost()
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 if (!ffmpegAttemptedForSource && shouldFallbackToFfmpeg(error)) {
@@ -345,6 +357,8 @@ class XtreamPlayerEngine(
 
         loadedSourceId = source.id
         ffmpegAttemptedForSource = false
+        userDisabledSubtitlesForSource = false
+        autoSelectedSubSourceId = null
         stopFfmpegPlayback()
 
         val unsupportedMessage = validatePlayableUrl(cleanUrl, source.typeBadge)
@@ -463,6 +477,7 @@ class XtreamPlayerEngine(
                     MPVLib.setOptionString("sub-color", "0/0/0/0")
                     MPVLib.setOptionString("sub-border-color", "0/0/0/0")
                     MPVLib.setOptionString("sub-back-color", "0/0/0/0")
+                    MPVLib.setOptionString("volume-max", "200")
                     MPVLib.init()
                     MPVLib.setOptionString("force-window", "no")
                     MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
@@ -709,6 +724,18 @@ class XtreamPlayerEngine(
                     subtitlesEnabled = selSub != null
                 )
             }
+            val currentSid = _uiState.value.selectedSubtitleTrackId
+            if (currentSid == null &&
+                !userDisabledSubtitlesForSource &&
+                subList.isNotEmpty() &&
+                autoSelectedSubSourceId != loadedSourceId
+            ) {
+                autoSelectedSubSourceId = loadedSourceId
+                val preferred = pickDefaultSubtitleTrack(subList)
+                if (preferred != null) {
+                    selectSubtitleTrack(preferred.id)
+                }
+            }
         }
     }
 
@@ -858,6 +885,48 @@ class XtreamPlayerEngine(
         return next
     }
 
+    fun setAudioBoost(fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        _uiState.update { it.copy(audioBoostFraction = clamped) }
+        applyLoudnessBoost()
+    }
+
+    private fun applyLoudnessBoost() {
+        val boost = _uiState.value.audioBoostFraction.coerceIn(0f, 1f)
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            if (mpvInitialized) {
+                runCatching {
+                    val targetVol = 100 + (boost * 100f).toInt()
+                    MPVLib.setPropertyInt("volume", targetVol)
+                }
+            }
+            return
+        }
+        val sessionId = runCatching { exoPlayer.audioSessionId }.getOrDefault(C.AUDIO_SESSION_ID_UNSET)
+        if (sessionId == C.AUDIO_SESSION_ID_UNSET || sessionId <= 0) return
+        runCatching {
+            if (loudnessEnhancer == null || loudnessSessionId != sessionId) {
+                runCatching { loudnessEnhancer?.release() }
+                loudnessEnhancer = LoudnessEnhancer(sessionId)
+                loudnessSessionId = sessionId
+            }
+            loudnessEnhancer?.apply {
+                setTargetGain((boost * 1500f).toInt())
+                enabled = boost > 0.01f
+            }
+        }
+    }
+
+    private fun pickDefaultSubtitleTrack(tracks: List<PlayerTrackOption>): PlayerTrackOption? {
+        val supported = tracks.filter { it.isSupported }.ifEmpty { tracks }
+        return supported.firstOrNull { opt ->
+            val lang = opt.language?.lowercase(Locale.ENGLISH).orEmpty()
+            val lbl = opt.label.lowercase(Locale.ENGLISH)
+            lang == "en" || lang == "eng" || lang.startsWith("en-") || lang.startsWith("en_") ||
+                lbl.contains("english")
+        } ?: supported.firstOrNull()
+    }
+
     fun selectVideoTrack(trackId: String?) {
         if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) return
         val builder = exoPlayer.trackSelectionParameters.buildUpon()
@@ -905,6 +974,7 @@ class XtreamPlayerEngine(
     }
 
     fun selectSubtitleTrack(trackId: String?) {
+        userDisabledSubtitlesForSource = (trackId == null)
         if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
             if (trackId == null) {
                 runCatching { MPVLib.setPropertyString("sid", "no") }
@@ -978,14 +1048,36 @@ class XtreamPlayerEngine(
         }
     }
 
+    fun stopImmediatelyForSwitch() {
+        loadedSourceId = null
+        attachedSubUrls = emptySet()
+        ffmpegAttemptedForSource = false
+        userDisabledSubtitlesForSource = false
+        autoSelectedSubSourceId = null
+        stopFfmpegPlayback()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        _uiState.update { st ->
+            PlayerUiState(
+                playbackSpeed = st.playbackSpeed,
+                resizeMode = st.resizeMode,
+                audioBoostFraction = st.audioBoostFraction,
+                isBuffering = true
+            )
+        }
+    }
+
     fun clear() {
         loadedSourceId = null
         attachedSubUrls = emptySet()
         ffmpegAttemptedForSource = false
+        userDisabledSubtitlesForSource = false
+        autoSelectedSubSourceId = null
         stopFfmpegPlayback()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         _uiState.value = PlayerUiState()
+        applyLoudnessBoost()
     }
 
     fun clearPlayerCaches() {
@@ -1003,6 +1095,9 @@ class XtreamPlayerEngine(
     fun release() {
         tickerJob?.cancel()
         engineScope.cancel()
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+        loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
         stopFfmpegPlayback()
         if (mpvInitialized) {
             MPVLib.removeObserver(mpvObserver)
@@ -1184,6 +1279,19 @@ class XtreamPlayerEngine(
                 selectedSubtitleTrackId = selectedSubId,
                 subtitlesEnabled = !textDisabled
             )
+        }
+
+        if (!textDisabled &&
+            selectedSubId == null &&
+            !userDisabledSubtitlesForSource &&
+            subList.isNotEmpty() &&
+            autoSelectedSubSourceId != loadedSourceId
+        ) {
+            autoSelectedSubSourceId = loadedSourceId
+            val preferred = pickDefaultSubtitleTrack(subList)
+            if (preferred != null) {
+                selectSubtitleTrack(preferred.id)
+            }
         }
     }
 

@@ -1,6 +1,7 @@
 package com.xtsream.player.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,21 +13,22 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -80,20 +82,41 @@ fun PlayerPortraitMenuSheet(
     val cs = MaterialTheme.colorScheme
     var page by remember { mutableStateOf(PortraitMenuPage.Root) }
 
-    val currentQualityLabel = remember(state.selectedVideoTrackId, state.videoTracks, state.activeSource?.qualityLabel) {
-        state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label
-            ?: state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-            ?: "Auto"
+    val hasMultiQuality = state.videoTracks.size > 1
+    val hasMultiAudio = state.audioTracks.size > 1
+    val hasSubtitles = state.subtitleTracks.isNotEmpty()
+    val hasMultiSubtitles = state.subtitleTracks.size > 1
+
+    val currentQualityLabel = remember(
+        state.selectedVideoTrackId,
+        state.videoTracks,
+        state.activeSource?.qualityLabel,
+        state.videoHeight
+    ) {
+        when {
+            state.selectedVideoTrackId != null ->
+                state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label ?: "Original"
+            hasMultiQuality -> "Auto"
+            state.videoTracks.size == 1 -> state.videoTracks.first().label
+            !state.activeSource?.qualityLabel.isNullOrBlank() -> state.activeSource!!.qualityLabel
+            state.videoHeight > 0 -> "${state.videoHeight}p"
+            else -> "Original"
+        }
     }
-    val currentAudioLabel = remember(state.selectedAudioTrackId, state.audioTracks) {
-        state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label ?: "Default"
+
+    val currentAudioLabel = remember(state.selectedAudioTrackId, state.audioTracks, state.activeSource?.audioTag) {
+        state.audioTracks.firstOrNull { it.id == state.selectedAudioTrackId }?.label
+            ?: state.audioTracks.firstOrNull()?.label
+            ?: state.activeSource?.audioTag?.takeIf { it.isNotBlank() }
+            ?: "Default"
     }
+
     val currentCaptionLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
         if (!state.subtitlesEnabled || state.selectedSubtitleTrackId == null) "Off"
         else state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleTrackId }?.label ?: "On"
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.42f))
@@ -103,10 +126,13 @@ fun PlayerPortraitMenuSheet(
             ) { onDismiss() },
         contentAlignment = Alignment.BottomCenter
     ) {
+        val maxContentHeight = (maxHeight * 0.72f).coerceAtLeast(220.dp)
+
         glassContainer(
             Modifier
                 .fillMaxWidth()
-                .fillMaxHeight(0.86f)
+                .wrapContentHeight()
+                .animateContentSize(animationSpec = tween(180))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null
@@ -114,7 +140,11 @@ fun PlayerPortraitMenuSheet(
                 .testTag("player_portrait_menu_sheet"),
             PortraitSheetShape
         ) {
-            Column(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -122,7 +152,7 @@ fun PlayerPortraitMenuSheet(
                             start = if (page == PortraitMenuPage.Root) 16.dp else 6.dp,
                             end = 6.dp,
                             top = 10.dp,
-                            bottom = 6.dp
+                            bottom = 4.dp
                         ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -161,8 +191,6 @@ fun PlayerPortraitMenuSheet(
                     }
                 }
 
-                HorizontalDivider(thickness = 0.7.dp, color = cs.outlineVariant.copy(alpha = 0.45f))
-
                 AnimatedContent(
                     targetState = page,
                     transitionSpec = {
@@ -175,84 +203,91 @@ fun PlayerPortraitMenuSheet(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .wrapContentHeight(),
                     label = "portrait_menu_page_transition"
                 ) { currentPage ->
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = maxContentHeight)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         when (currentPage) {
                             PortraitMenuPage.Root -> {
-                                item(key = "pm_quality") {
-                                    PortraitMenuRootItem(
-                                        icon = PlayerIcons.Quality,
-                                        title = "Quality",
-                                        value = currentQualityLabel,
-                                        showChevron = true,
-                                        onClick = { page = PortraitMenuPage.Quality }
-                                    )
-                                }
-                                item(key = "pm_audio") {
-                                    PortraitMenuRootItem(
-                                        icon = PlayerIcons.Audio,
-                                        title = "Audio Track",
-                                        value = currentAudioLabel,
-                                        showChevron = true,
-                                        onClick = { page = PortraitMenuPage.Audio }
-                                    )
-                                }
-                                item(key = "pm_captions") {
+                                PortraitMenuRootItem(
+                                    icon = PlayerIcons.Quality,
+                                    title = "Quality",
+                                    value = currentQualityLabel,
+                                    showChevron = hasMultiQuality,
+                                    enabled = hasMultiQuality,
+                                    onClick = { page = PortraitMenuPage.Quality }
+                                )
+                                PortraitMenuRootItem(
+                                    icon = PlayerIcons.Audio,
+                                    title = "Audio Track",
+                                    value = currentAudioLabel,
+                                    showChevron = hasMultiAudio,
+                                    enabled = hasMultiAudio,
+                                    onClick = { page = PortraitMenuPage.Audio }
+                                )
+                                if (hasSubtitles) {
                                     PortraitMenuRootItem(
                                         icon = PlayerIcons.SubtitlesOn,
                                         title = "Captions",
                                         value = currentCaptionLabel,
-                                        showChevron = true,
-                                        onClick = { page = PortraitMenuPage.Caption }
-                                    )
-                                }
-                                item(key = "pm_speed") {
-                                    PortraitMenuRootItem(
-                                        icon = PlayerIcons.Speed,
-                                        title = "Playback Speed",
-                                        value = "${formatSpeedLabel(state.playbackSpeed)}x",
-                                        showChevron = true,
-                                        onClick = { page = PortraitMenuPage.Speed }
-                                    )
-                                }
-                                item(key = "pm_resize") {
-                                    PortraitMenuRootItem(
-                                        icon = PlayerIcons.AspectRatio,
-                                        title = "Screen Mode",
-                                        value = state.resizeMode.label,
-                                        showChevron = false,
-                                        onClick = { onCycleResizeMode() }
-                                    )
-                                }
-                                item(key = "pm_decoder") {
-                                    Text(
-                                        text = "Active Engine: ${state.backendMode.label}",
-                                        color = cs.onSurfaceVariant,
-                                        fontSize = 11.5.sp,
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
-                                    )
-                                }
-                            }
-
-                            PortraitMenuPage.Quality -> {
-                                item(key = "pq_auto") {
-                                    PortraitMenuChoiceItem(
-                                        title = "Auto",
-                                        subtitle = "Adaptive stream quality",
-                                        selected = state.selectedVideoTrackId == null,
+                                        showChevron = hasMultiSubtitles,
+                                        enabled = true,
                                         onClick = {
-                                            onSelectVideoTrack(null)
-                                            onDismiss()
+                                            if (hasMultiSubtitles) {
+                                                page = PortraitMenuPage.Caption
+                                            } else {
+                                                val single = state.subtitleTracks.first()
+                                                if (state.subtitlesEnabled && state.selectedSubtitleTrackId != null) {
+                                                    onSelectSubtitleTrack(null)
+                                                } else {
+                                                    onSelectSubtitleTrack(single.id)
+                                                }
+                                            }
                                         }
                                     )
                                 }
-                                items(state.videoTracks, key = { it.id }) { track ->
+                                PortraitMenuRootItem(
+                                    icon = PlayerIcons.Speed,
+                                    title = "Playback Speed",
+                                    value = "${formatSpeedLabel(state.playbackSpeed)}x",
+                                    showChevron = true,
+                                    enabled = true,
+                                    onClick = { page = PortraitMenuPage.Speed }
+                                )
+                                PortraitMenuRootItem(
+                                    icon = PlayerIcons.AspectRatio,
+                                    title = "Screen Mode",
+                                    value = state.resizeMode.label,
+                                    showChevron = false,
+                                    enabled = true,
+                                    onClick = { onCycleResizeMode() }
+                                )
+                                Text(
+                                    text = "Active Engine: ${state.backendMode.label}",
+                                    color = cs.onSurfaceVariant,
+                                    fontSize = 11.5.sp,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                )
+                            }
+
+                            PortraitMenuPage.Quality -> {
+                                PortraitMenuChoiceItem(
+                                    title = "Auto",
+                                    subtitle = "Adaptive stream quality",
+                                    selected = state.selectedVideoTrackId == null,
+                                    onClick = {
+                                        onSelectVideoTrack(null)
+                                        onDismiss()
+                                    }
+                                )
+                                state.videoTracks.forEach { track ->
                                     PortraitMenuChoiceItem(
                                         title = track.label,
                                         subtitle = track.detail,
@@ -266,43 +301,30 @@ fun PlayerPortraitMenuSheet(
                             }
 
                             PortraitMenuPage.Audio -> {
-                                if (state.audioTracks.isEmpty()) {
-                                    item(key = "pa_default") {
-                                        PortraitMenuChoiceItem(
-                                            title = "Default Audio",
-                                            subtitle = "Single audio track",
-                                            selected = true,
-                                            onClick = { onDismiss() }
-                                        )
-                                    }
-                                } else {
-                                    items(state.audioTracks, key = { it.id }) { track ->
-                                        PortraitMenuChoiceItem(
-                                            title = track.label,
-                                            subtitle = track.detail,
-                                            selected = track.id == state.selectedAudioTrackId,
-                                            onClick = {
-                                                onSelectAudioTrack(track.id)
-                                                onDismiss()
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-
-                            PortraitMenuPage.Caption -> {
-                                item(key = "pc_off") {
+                                state.audioTracks.forEach { track ->
                                     PortraitMenuChoiceItem(
-                                        title = "Off",
-                                        subtitle = "Hide subtitles",
-                                        selected = !state.subtitlesEnabled || state.selectedSubtitleTrackId == null,
+                                        title = track.label,
+                                        subtitle = track.detail,
+                                        selected = track.id == state.selectedAudioTrackId,
                                         onClick = {
-                                            onSelectSubtitleTrack(null)
+                                            onSelectAudioTrack(track.id)
                                             onDismiss()
                                         }
                                     )
                                 }
-                                items(state.subtitleTracks, key = { it.id }) { track ->
+                            }
+
+                            PortraitMenuPage.Caption -> {
+                                PortraitMenuChoiceItem(
+                                    title = "Off",
+                                    subtitle = "Hide subtitles",
+                                    selected = !state.subtitlesEnabled || state.selectedSubtitleTrackId == null,
+                                    onClick = {
+                                        onSelectSubtitleTrack(null)
+                                        onDismiss()
+                                    }
+                                )
+                                state.subtitleTracks.forEach { track ->
                                     PortraitMenuChoiceItem(
                                         title = track.label,
                                         subtitle = track.detail,
@@ -316,7 +338,7 @@ fun PlayerPortraitMenuSheet(
                             }
 
                             PortraitMenuPage.Speed -> {
-                                items(PLAYER_SPEED_PRESETS, key = { "ps_$it" }) { spd ->
+                                PLAYER_SPEED_PRESETS.forEach { spd ->
                                     val selected = kotlin.math.abs(state.playbackSpeed - spd) < 0.02f
                                     PortraitMenuChoiceItem(
                                         title = if (spd == 1.0f) "Normal (1.0x)" else "${formatSpeedLabel(spd)}x",
@@ -343,6 +365,7 @@ private fun PortraitMenuRootItem(
     title: String,
     value: String,
     showChevron: Boolean,
+    enabled: Boolean,
     onClick: () -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -350,8 +373,8 @@ private fun PortraitMenuRootItem(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 14.dp),
+            .then(if (enabled) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(
@@ -374,7 +397,7 @@ private fun PortraitMenuRootItem(
             fontSize = 12.5.sp,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.widthIn(max = 120.dp)
+            modifier = Modifier.widthIn(max = 140.dp)
         )
         if (showChevron) {
             Spacer(modifier = Modifier.width(4.dp))
@@ -402,7 +425,7 @@ private fun PortraitMenuChoiceItem(
             .clip(RoundedCornerShape(10.dp))
             .background(if (selected) cs.secondary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 12.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
