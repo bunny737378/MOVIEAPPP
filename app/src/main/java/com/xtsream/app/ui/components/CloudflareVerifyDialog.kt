@@ -62,7 +62,7 @@ fun CloudflareVerifyDialog() {
             containerColor = AppColors.Surface,
             titleContentColor = AppColors.TextPrimary,
             textContentColor = AppColors.TextSecondary,
-            shape = RoundedCornerShape(16.dp),
+            shape = RoundedCornerShape(10.dp),
             title = {
                 Text(
                     text = "Verification Required",
@@ -156,10 +156,9 @@ fun CloudflareVerifyDialog() {
             .offset { IntOffset(offsetX.roundToInt(), offsetY.roundToInt()) }
             .width(activeWidthDp.dp)
             .height(activeHeightDp.dp)
-            .shadow(elevation = 18.dp, shape = RoundedCornerShape(14.dp), clip = false)
-            .clip(RoundedCornerShape(14.dp))
+            .shadow(elevation = 18.dp, shape = RoundedCornerShape(10.dp), clip = false)
+            .clip(RoundedCornerShape(10.dp))
             .background(AppColors.Surface)
-            .border(1.dp, AppColors.BorderStrong, RoundedCornerShape(14.dp))
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // Draggable Header Bar (move box anywhere, even partially off-screen to the side!)

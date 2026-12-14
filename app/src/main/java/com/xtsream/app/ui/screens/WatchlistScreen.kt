@@ -2,7 +2,6 @@ package com.xtsream.app.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -34,7 +33,8 @@ import com.xtsream.provider.data.MediaCardItem
 
 @Composable
 fun WatchlistScreen(
-    onMediaClick: (MediaCardItem, Rect?) -> Unit
+    onMediaClick: (MediaCardItem, Rect?) -> Unit,
+    onOpenDownloads: (() -> Unit)? = null
 ) {
     val watchlist by WatchlistStore.watchlist.collectAsState()
     val recentViewed by WatchlistStore.recentlyViewed.collectAsState()
@@ -82,7 +82,6 @@ fun WatchlistScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
-                        .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(50))
                         .clickable {
                             WatchlistStore.clearRecentlyViewed()
                             AppToastManager.showSuccess("Cleared recent history")
@@ -100,10 +99,26 @@ fun WatchlistScreen(
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
+            if (onOpenDownloads != null) {
+                IconButton(
+                    onClick = onOpenDownloads,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("library_downloads_button")
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Download,
+                        contentDescription = "Offline Downloads",
+                        tint = AppColors.Primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+
             IconButton(
                 onClick = { isGridView = !isGridView },
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .testTag("library_layout_toggle_button")
             ) {
                 Icon(
@@ -121,9 +136,8 @@ fun WatchlistScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 12.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(12.dp))
                 .background(AppColors.SurfaceCard)
-                .border(0.7.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
                 .padding(4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -160,9 +174,8 @@ fun WatchlistScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
                         .padding(horizontal = 32.dp)
-                        .clip(RoundedCornerShape(20.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(AppColors.SurfaceCard)
-                        .border(0.7.dp, AppColors.BorderSubtle, RoundedCornerShape(20.dp))
                         .padding(horizontal = 28.dp, vertical = 28.dp)
                 ) {
                     Box(

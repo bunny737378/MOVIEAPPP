@@ -318,9 +318,8 @@ fun ProvidersScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .background(AppColors.SurfaceCard)
-                            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                             .padding(horizontal = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -399,9 +398,8 @@ fun ProvidersScreen(
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 12.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(AppColors.SurfaceCard)
-                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                 .padding(3.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
@@ -717,11 +715,6 @@ fun ProvidersScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
-                            .border(
-                                width = if (selected) 0.dp else 0.6.dp,
-                                color = if (selected) Color.Transparent else AppColors.BorderSubtle,
-                                shape = RoundedCornerShape(50)
-                            )
                             .clickable { selectedStremioCategory = category }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,

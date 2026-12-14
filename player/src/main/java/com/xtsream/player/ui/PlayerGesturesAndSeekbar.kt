@@ -1,12 +1,16 @@
 package com.xtsream.player.ui
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -29,7 +33,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -73,10 +76,24 @@ internal fun SleekSeekBar(
     }
     val bufferedFraction = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
+    val trackHeight by animateDpAsState(
+        targetValue = if (isDragging) 6.5.dp else 3.8.dp,
+        animationSpec = tween(durationMillis = 140),
+        label = "seekbar_track_height"
+    )
+    val thumbScale by animateFloatAsState(
+        targetValue = if (isDragging) 1.45f else 1.0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "seekbar_thumb_scale"
+    )
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(26.dp)
+            .height(28.dp)
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
@@ -124,19 +141,19 @@ internal fun SleekSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (isDragging) 6.dp else 4.dp)
+                .height(trackHeight)
         ) {
             val h = size.height
             val corner = CornerRadius(h / 2f, h / 2f)
             drawRoundRect(
-                color = Color.White.copy(alpha = 0.25f),
+                color = Color.White.copy(alpha = 0.24f),
                 topLeft = Offset.Zero,
                 size = size,
                 cornerRadius = corner
             )
             if (bufferedFraction > 0f) {
                 drawRoundRect(
-                    color = Color.White.copy(alpha = 0.45f),
+                    color = Color.White.copy(alpha = 0.42f),
                     topLeft = Offset.Zero,
                     size = Size(size.width * bufferedFraction, h),
                     cornerRadius = corner
@@ -150,15 +167,24 @@ internal fun SleekSeekBar(
                     cornerRadius = corner
                 )
             }
-            val thumbCenterX = (size.width * progressFraction).coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+            val baseThumbRadius = 5.4.dp.toPx() * thumbScale
+            val thumbCenterX = (size.width * progressFraction)
+                .coerceIn(baseThumbRadius, (size.width - baseThumbRadius).coerceAtLeast(baseThumbRadius))
+            if (isDragging) {
+                drawCircle(
+                    color = accent.copy(alpha = 0.28f),
+                    radius = baseThumbRadius * 1.65f,
+                    center = Offset(thumbCenterX, h / 2f)
+                )
+            }
             drawCircle(
                 color = Color.White,
-                radius = if (isDragging) 7.5.dp.toPx() else 5.5.dp.toPx(),
+                radius = baseThumbRadius,
                 center = Offset(thumbCenterX, h / 2f)
             )
             drawCircle(
                 color = accent,
-                radius = if (isDragging) 4.5.dp.toPx() else 3.2.dp.toPx(),
+                radius = baseThumbRadius * 0.56f,
                 center = Offset(thumbCenterX, h / 2f)
             )
         }
@@ -174,59 +200,60 @@ internal fun YouTubeSeekRippleOverlay(
     val isForward = seekSeconds > 0
     val absSec = kotlin.math.abs(seekSeconds)
 
-    val infiniteTransition = rememberInfiniteTransition(label = "yt_ripple")
+    val infiniteTransition = rememberInfiniteTransition(label = "snora_seek_ripple")
     val a1 by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
+        initialValue = 0.22f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
                 durationMillis = 650
-                0.25f at 0
+                0.22f at 0
                 1f at 220
-                0.25f at 440
+                0.22f at 440
             }
         ),
         label = "a1"
     )
     val a2 by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
+        initialValue = 0.22f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
                 durationMillis = 650
-                0.25f at 110
+                0.22f at 110
                 1f at 330
-                0.25f at 550
+                0.22f at 550
             }
         ),
         label = "a2"
     )
     val a3 by infiniteTransition.animateFloat(
-        initialValue = 0.25f,
+        initialValue = 0.22f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = keyframes {
                 durationMillis = 650
-                0.25f at 220
+                0.22f at 220
                 1f at 440
-                0.25f at 650
+                0.22f at 650
             }
         ),
         label = "a3"
     )
 
-    Box(
+    BoxWithConstraints(
         modifier = modifier.fillMaxSize(),
         contentAlignment = if (isForward) Alignment.CenterEnd else Alignment.CenterStart
     ) {
+        val chevronSize = (minOf(maxWidth, maxHeight) * 0.085f).coerceIn(18.dp, 28.dp)
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .fillMaxWidth(0.38f)
                 .background(
                     Brush.horizontalGradient(
-                        if (isForward) listOf(Color.Transparent, Color(0x38FFFFFF))
-                        else listOf(Color(0x38FFFFFF), Color.Transparent)
+                        if (isForward) listOf(Color.Transparent, Color(0x36FFFFFF))
+                        else listOf(Color(0x36FFFFFF), Color.Transparent)
                     )
                 ),
             contentAlignment = Alignment.Center
@@ -237,27 +264,24 @@ internal fun YouTubeSeekRippleOverlay(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    horizontalArrangement = Arrangement.spacedBy((-6).dp)
                 ) {
-                    if (isForward) {
-                        Text("▶", color = Color.White.copy(alpha = a1), fontSize = 17.sp)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("▶", color = Color.White.copy(alpha = a2), fontSize = 17.sp)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("▶", color = Color.White.copy(alpha = a3), fontSize = 17.sp)
-                    } else {
-                        Text("◀", color = Color.White.copy(alpha = a3), fontSize = 17.sp)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("◀", color = Color.White.copy(alpha = a2), fontSize = 17.sp)
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("◀", color = Color.White.copy(alpha = a1), fontSize = 17.sp)
+                    val alphas = if (isForward) listOf(a1, a2, a3) else listOf(a3, a2, a1)
+                    val icon = if (isForward) PlayerIcons.ChevronRight else PlayerIcons.ChevronBack
+                    alphas.forEach { alpha ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = alpha),
+                            modifier = Modifier.size(chevronSize)
+                        )
                     }
                 }
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = if (isForward) "+$absSec seconds" else "-$absSec seconds",
+                    text = if (isForward) "+${absSec}s" else "-${absSec}s",
                     color = Color.White,
-                    fontSize = 12.5.sp,
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -276,9 +300,9 @@ internal fun SlideSeekFloatingOverlay(
     val absDeltaStr = formatDurationMs(kotlin.math.abs(deltaMs))
     Box(
         modifier = modifier
-            .background(Color(0xDD0D0E12), RoundedCornerShape(14.dp))
-            .border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xDC0D0E12))
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -290,7 +314,7 @@ internal fun SlideSeekFloatingOverlay(
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "$sign$absDeltaStr • ${formatDurationMs(durationMs)}",
+                text = "$sign$absDeltaStr  /  ${formatDurationMs(durationMs)}",
                 color = Color.White.copy(alpha = 0.72f),
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Medium
@@ -304,15 +328,21 @@ internal fun VolumeGesturePill(
     fraction: Float,
     isLandscape: Boolean
 ) {
-    val pct = (fraction.coerceIn(0f, 1f) * 100f).toInt()
+    val clamped = fraction.coerceIn(0f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = 80),
+        label = "volume_gesture_frac"
+    )
+    val pct = (clamped * 100f).toInt()
     val isMute = pct <= 1
     val accent = MaterialTheme.colorScheme.secondary
 
     if (!isLandscape) {
         Box(
             modifier = Modifier
-                .background(Color(0xDD0D0E12), RoundedCornerShape(20.dp))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xDC0D0E12))
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -328,12 +358,12 @@ internal fun VolumeGesturePill(
                         .width(88.dp)
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x44FFFFFF))
+                        .background(Color(0x40FFFFFF))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                            .fillMaxWidth(animatedFrac)
                             .background(accent)
                     )
                 }
@@ -352,8 +382,8 @@ internal fun VolumeGesturePill(
         Box(
             modifier = Modifier
                 .width(44.dp)
-                .background(Color(0xDD0D0E12), RoundedCornerShape(12.dp))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xDC0D0E12))
                 .padding(vertical = 12.dp, horizontal = 4.dp)
         ) {
             Column(
@@ -370,14 +400,14 @@ internal fun VolumeGesturePill(
                 Box(
                     modifier = Modifier
                         .width(5.dp)
-                        .height(85.dp)
+                        .height(86.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x44FFFFFF))
+                        .background(Color(0x40FFFFFF))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight(fraction.coerceIn(0f, 1f))
+                            .fillMaxHeight(animatedFrac)
                             .align(Alignment.BottomCenter)
                             .background(accent)
                     )
@@ -402,14 +432,20 @@ internal fun BrightnessGesturePill(
     fraction: Float,
     isLandscape: Boolean
 ) {
-    val pct = (fraction.coerceIn(0f, 1f) * 100f).toInt()
+    val clamped = fraction.coerceIn(0f, 1f)
+    val animatedFrac by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = 80),
+        label = "brightness_gesture_frac"
+    )
+    val pct = (clamped * 100f).toInt()
     val sunGold = Color(0xFFFFD54F)
 
     if (!isLandscape) {
         Box(
             modifier = Modifier
-                .background(Color(0xDD0D0E12), RoundedCornerShape(20.dp))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(20.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xDC0D0E12))
                 .padding(horizontal = 14.dp, vertical = 8.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -425,12 +461,12 @@ internal fun BrightnessGesturePill(
                         .width(88.dp)
                         .height(5.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x44FFFFFF))
+                        .background(Color(0x40FFFFFF))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxHeight()
-                            .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                            .fillMaxWidth(animatedFrac)
                             .background(sunGold)
                     )
                 }
@@ -449,8 +485,8 @@ internal fun BrightnessGesturePill(
         Box(
             modifier = Modifier
                 .width(44.dp)
-                .background(Color(0xDD0D0E12), RoundedCornerShape(12.dp))
-                .border(1.dp, Color(0x33FFFFFF), RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xDC0D0E12))
                 .padding(vertical = 12.dp, horizontal = 4.dp)
         ) {
             Column(
@@ -467,14 +503,14 @@ internal fun BrightnessGesturePill(
                 Box(
                     modifier = Modifier
                         .width(5.dp)
-                        .height(85.dp)
+                        .height(86.dp)
                         .clip(RoundedCornerShape(3.dp))
-                        .background(Color(0x44FFFFFF))
+                        .background(Color(0x40FFFFFF))
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .fillMaxHeight(fraction.coerceIn(0f, 1f))
+                            .fillMaxHeight(animatedFrac)
                             .align(Alignment.BottomCenter)
                             .background(sunGold)
                     )

@@ -4,6 +4,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:name="com.lagradost.cloudstream3.CloudStreamApp"
@@ -17,6 +20,11 @@
         android:enableOnBackInvokedCallback="true"
         android:theme="@style/AppTheme"
         tools:targetApi="34">
+
+        <service
+            android:name="com.xtsream.app.download.XtreamDownloadService"
+            android:foregroundServiceType="dataSync"
+            android:exported="false" />
 
         <activity
             android:name=".MainActivity"

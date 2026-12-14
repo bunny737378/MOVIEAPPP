@@ -68,14 +68,16 @@ internal enum class EpisodeLayoutMode { Detailed, Grid }
 internal enum class ActiveMetaPanel {
     None,
     Description,
-    Range
+    Range,
+    DownloadPicker
 }
 
 @Composable
 fun MetaScreen(
     item: MediaCardItem,
     onBack: () -> Unit,
-    onMediaClick: (MediaCardItem, Rect?) -> Unit
+    onMediaClick: (MediaCardItem, Rect?) -> Unit,
+    onOpenDownloads: () -> Unit = {}
 ) {
     val vm: MetaViewModel = viewModel(key = "meta_${item.apiKey}_${item.url}")
     LaunchedEffect(item.apiKey, item.url) { vm.load(item) }
@@ -182,7 +184,8 @@ fun MetaScreen(
                     onMinimizeStreams = { vm.minimizeStreams() },
                     onExpandStreams = { vm.expandStreams() },
                     onRetryStreams = { vm.retryStreams() },
-                    onMediaClick = onMediaClick
+                    onMediaClick = onMediaClick,
+                    onOpenDownloads = onOpenDownloads
                 )
             }
         }
@@ -205,7 +208,8 @@ private fun MetaLoadedContent(
     onMinimizeStreams: () -> Unit,
     onExpandStreams: () -> Unit,
     onRetryStreams: () -> Unit,
-    onMediaClick: (MediaCardItem, Rect?) -> Unit
+    onMediaClick: (MediaCardItem, Rect?) -> Unit,
+    onOpenDownloads: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -241,6 +245,7 @@ private fun MetaLoadedContent(
     }
 
     var activePanel by remember(meta.url) { mutableStateOf(ActiveMetaPanel.None) }
+    var downloadEpisodeTarget by remember(meta.url) { mutableStateOf<MetaEpisodeItem?>(null) }
     var selectedSeasonIndex by remember(meta.url) { mutableIntStateOf(0) }
     var selectedRangeIndex by remember(meta.url, selectedSeasonIndex) { mutableIntStateOf(0) }
     var episodeLayout by remember { mutableStateOf(EpisodeLayoutMode.Detailed) }
@@ -429,7 +434,7 @@ private fun MetaLoadedContent(
                         blurRadiusDp = currentBlurRadius,
                         shape = shape,
                         tintColor = currentNavBg.copy(alpha = 0.68f),
-                        borderColor = Color.White.copy(alpha = 0.22f),
+                        borderColor = null,
                         modifier = mod,
                         content = content
                     )
@@ -514,10 +519,15 @@ private fun MetaLoadedContent(
                             if (streamState.isExpanded) onMinimizeStreams()
                             activePanel = ActiveMetaPanel.Description
                         },
-                        onSeeDownloads = { /* Intentional no-op */ },
+                        onSeeDownloads = onOpenDownloads,
                         onMovieServersClick = {
                             activePanel = ActiveMetaPanel.None
                             onMovieServersClick()
+                        },
+                        onDownloadMovie = {
+                            if (streamState.isExpanded) onMinimizeStreams()
+                            downloadEpisodeTarget = null
+                            activePanel = ActiveMetaPanel.DownloadPicker
                         }
                     )
                 }
@@ -561,6 +571,11 @@ private fun MetaLoadedContent(
                                     fallbackPoster = meta.backgroundUrl ?: meta.posterUrl,
                                     headers = meta.posterHeaders,
                                     isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
+                                    onDownloadClick = {
+                                        if (streamState.isExpanded) onMinimizeStreams()
+                                        downloadEpisodeTarget = ep
+                                        activePanel = ActiveMetaPanel.DownloadPicker
+                                    },
                                     onClick = {
                                         activePanel = ActiveMetaPanel.None
                                         onEpisodeClick(ep)
@@ -743,8 +758,27 @@ private fun MetaLoadedContent(
             )
         }
 
+        HardDockedPanel(
+            visible = activePanel == ActiveMetaPanel.DownloadPicker && !isPlayerFullscreen,
+            title = "Download Options",
+            panelHeight = panelHeight,
+            showScrim = true,
+            onDismiss = { activePanel = ActiveMetaPanel.None }
+        ) {
+            val targetMatchesStream = streamState.activeKey != null &&
+                streamState.activeEpisodeData == downloadEpisodeTarget?.data
+            DownloadPickerPanelBody(
+                meta = meta,
+                episode = downloadEpisodeTarget,
+                preloadedServers = if (targetMatchesStream) streamState.servers else emptyList(),
+                preloadedSubtitles = if (targetMatchesStream) streamState.subtitles else emptyList(),
+                onStarted = { activePanel = ActiveMetaPanel.None }
+            )
+        }
+
         // Portrait Menu Bottom Sheet rendered BELOW the 16:9 player box (outside the small video frame)
         if (showPortraitMenuSheet && isPlayerActive && !isPlayerFullscreen) {
+            val portraitSheetNavBg = AppColors.NavBarBg
             PlayerPortraitMenuSheet(
                 state = playerUiState,
                 onSelectVideoTrack = { playerEngine.selectVideoTrack(it) },
@@ -753,6 +787,17 @@ private fun MetaLoadedContent(
                 onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
                 onCycleResizeMode = { playerEngine.cycleResizeMode() },
                 onDismiss = { showPortraitMenuSheet = false },
+                glassContainer = { mod, shape, content ->
+                    GlassBackdropBox(
+                        glassState = metaGlassState,
+                        blurRadiusDp = blurRadius,
+                        shape = shape,
+                        tintColor = portraitSheetNavBg.copy(alpha = 0.78f),
+                        borderColor = null,
+                        modifier = mod,
+                        content = content
+                    )
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(top = bannerHeight)

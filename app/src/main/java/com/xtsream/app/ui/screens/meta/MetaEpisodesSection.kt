@@ -65,15 +65,7 @@ internal fun MetaSeasonsAndEpisodesHeader(
                         modifier = Modifier
                             .heightIn(min = 36.dp)
                             .clip(RoundedCornerShape(50))
-                            .background(if (selected) AppColors.Primary else Color.Transparent)
-                            .border(
-                                border = if (selected) {
-                                    BorderStroke(0.dp, Color.Transparent)
-                                } else {
-                                    BorderStroke(0.8.dp, AppColors.Border)
-                                },
-                                shape = RoundedCornerShape(50)
-                            )
+                            .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
                             .clickable { onSelectSeason(idx) }
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                             .testTag("meta_season_pill_$idx"),
@@ -188,6 +180,7 @@ internal fun DetailedEpisodeRow(
     fallbackPoster: String?,
     headers: Map<String, String>,
     isActive: Boolean = false,
+    onDownloadClick: (() -> Unit)? = null,
     onClick: () -> Unit
 ) {
     val thumb = episode.posterUrl ?: fallbackPoster
@@ -200,7 +193,6 @@ internal fun DetailedEpisodeRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isActive) AppColors.Accent.copy(alpha = 0.11f) else Color.Transparent)
             .clickable { onClick() }
             .testTag("meta_episode_row_${episode.number ?: 0}")
     ) {
@@ -239,11 +231,33 @@ internal fun DetailedEpisodeRow(
                     )
                     Spacer(modifier = Modifier.height(5.dp))
                     val subMeta = listOfNotNull(
+                        if (isActive) "Playing" else null,
                         episode.runTime?.takeIf { it > 0 }?.let { "${it}m" },
                         airDate
                     ).joinToString(" • ")
                     if (subMeta.isNotBlank()) {
-                        Text(subMeta, color = AppColors.TextMuted, fontSize = 11.sp)
+                        Text(
+                            text = subMeta,
+                            color = if (isActive) AppColors.Accent else AppColors.TextMuted,
+                            fontSize = 11.sp,
+                            fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+
+                if (onDownloadClick != null) {
+                    IconButton(
+                        onClick = onDownloadClick,
+                        modifier = Modifier
+                            .size(44.dp)
+                            .testTag("meta_episode_download_${episode.number ?: 0}")
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Download,
+                            contentDescription = "Download episode",
+                            tint = AppColors.TextSecondary,
+                            modifier = Modifier.size(19.dp)
+                        )
                     }
                 }
             }

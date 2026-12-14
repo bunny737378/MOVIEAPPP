@@ -152,10 +152,9 @@ fun AppToastHost(
                             }
                         }
                     }
-                    .shadow(14.dp, RoundedCornerShape(14.dp))
-                    .clip(RoundedCornerShape(14.dp))
+                    .shadow(14.dp, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(AppColors.SurfaceElevated)
-                    .border(0.8.dp, AppColors.BorderStrong, RoundedCornerShape(14.dp))
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {

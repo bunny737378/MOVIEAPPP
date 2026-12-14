@@ -170,11 +170,6 @@ fun ProviderPickerSheet(
                                     .height(66.dp)
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(if (isSelected) AppColors.Primary else AppColors.SurfaceCard)
-                                    .border(
-                                        width = if (isSelected) 0.dp else 0.75.dp,
-                                        color = if (isSelected) Color.Transparent else AppColors.Border,
-                                        shape = RoundedCornerShape(10.dp)
-                                    )
                                     .clickable {
                                         onSelect(info)
                                         onDismiss()

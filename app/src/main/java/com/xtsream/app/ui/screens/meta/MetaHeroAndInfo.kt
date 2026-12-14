@@ -102,7 +102,8 @@ internal fun MetaTitleAndActions(
     onToggleWatchlist: () -> Unit,
     onOpenDescription: () -> Unit,
     onSeeDownloads: () -> Unit,
-    onMovieServersClick: () -> Unit
+    onMovieServersClick: () -> Unit,
+    onDownloadMovie: (() -> Unit)? = null
 ) {
     Column(
         modifier = Modifier
@@ -138,10 +139,6 @@ internal fun MetaTitleAndActions(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
-                        .border(
-                            border = BorderStroke(0.75.dp, AppColors.Border),
-                            shape = RoundedCornerShape(50)
-                        )
                         .padding(horizontal = 10.dp, vertical = 3.dp)
                         .testTag("meta_provider_pill")
                 ) {
@@ -194,6 +191,15 @@ internal fun MetaTitleAndActions(
                     tag = "meta_action_servers_button",
                     onClick = onMovieServersClick
                 )
+                if (onDownloadMovie != null) {
+                    MetaCurvedActionButton(
+                        icon = AppIcons.Download,
+                        label = "Download",
+                        filled = false,
+                        tag = "meta_action_download_movie_button",
+                        onClick = onDownloadMovie
+                    )
+                }
             }
 
             MetaCurvedActionButton(
@@ -213,7 +219,7 @@ internal fun MetaTitleAndActions(
             )
 
             MetaCurvedActionButton(
-                icon = AppIcons.Download,
+                icon = AppIcons.FolderOpen,
                 label = "See Downloads",
                 filled = false,
                 tag = "meta_action_see_downloads_button",
@@ -233,18 +239,12 @@ private fun MetaCurvedActionButton(
 ) {
     val bgColor = if (filled) AppColors.Primary else AppColors.SurfaceCard
     val contentColor = if (filled) AppColors.OnPrimary else AppColors.TextPrimary
-    val borderStroke = if (filled) {
-        BorderStroke(0.dp, Color.Transparent)
-    } else {
-        BorderStroke(0.8.dp, AppColors.Border)
-    }
 
     Row(
         modifier = Modifier
             .heightIn(min = 32.dp)
             .clip(RoundedCornerShape(50))
             .background(bgColor)
-            .border(border = borderStroke, shape = RoundedCornerShape(50))
             .clickable { onClick() }
             .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag(tag),

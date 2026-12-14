@@ -1,16 +1,23 @@
 package com.xtsream.player.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -32,6 +39,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
@@ -107,7 +116,6 @@ internal fun PlayerInteractiveLayer(
     var volumeAccum by remember(initialVolumeFraction) { mutableFloatStateOf(initialVolumeFraction) }
     var isScrubbing by remember { mutableStateOf(false) }
 
-    // Auto-hide controls after inactivity while actively playing
     LaunchedEffect(
         controlsVisible,
         state.isPlaying,
@@ -148,7 +156,6 @@ internal fun PlayerInteractiveLayer(
         val widthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val heightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        // Base Tap + Double-Tap + Full-width Horizontal Slide-Seek + Edge Vertical Gestures
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -185,7 +192,7 @@ internal fun PlayerInteractiveLayer(
                     var startPosMs = 0L
                     var accumDragPx = 0f
                     detectHorizontalDragGestures(
-                        onDragStart = {
+                        onDragStart = { startPos ->
                             startPosMs = state.currentPositionMs.coerceIn(0L, state.durationMs)
                             accumDragPx = 0f
                             slideSeekTargetMs = startPosMs
@@ -213,7 +220,7 @@ internal fun PlayerInteractiveLayer(
                 }
                 .pointerInput(isLocked, hasMenuOpen, widthPx, heightPx) {
                     if (isLocked || hasMenuOpen) return@pointerInput
-                    var dragZone = 0 // 0=none, -1=left(brightness), 1=right(volume)
+                    var dragZone = 0
                     detectVerticalDragGestures(
                         onDragStart = { startOffset ->
                             val relX = startOffset.x / widthPx
@@ -251,7 +258,6 @@ internal fun PlayerInteractiveLayer(
                 }
         )
 
-        // Pre-buffer prompt ("Tap to start playing" without auto-play)
         if (!state.hasUserStarted && state.errorMessage == null && !hasMenuOpen) {
             PrebufferStartOverlay(
                 isSearchingStreams = state.activeSource == null,
@@ -266,7 +272,6 @@ internal fun PlayerInteractiveLayer(
             )
         }
 
-        // Playback Error Overlay
         if (state.errorMessage != null && !hasMenuOpen) {
             PlayerErrorOverlay(
                 message = state.errorMessage,
@@ -277,12 +282,11 @@ internal fun PlayerInteractiveLayer(
             )
         }
 
-        // Full Controls HUD (when user started playback & screen is unlocked)
         if (state.hasUserStarted && state.errorMessage == null && !isLocked && !hasMenuOpen) {
             AnimatedVisibility(
                 visible = controlsVisible || !state.isPlaying || slideSeeking,
-                enter = fadeIn(),
-                exit = fadeOut(),
+                enter = fadeIn(tween(160)),
+                exit = fadeOut(tween(180)),
                 modifier = Modifier.fillMaxSize()
             ) {
                 ActiveControlsHud(
@@ -290,6 +294,7 @@ internal fun PlayerInteractiveLayer(
                     isFullscreen = isFullscreen,
                     hasEpisodes = hasEpisodes,
                     hasServers = hasServers,
+                    glassContainer = glassContainer,
                     slideSeeking = slideSeeking,
                     slideTargetMs = slideSeekTargetMs,
                     onBackClick = onBackClick,
@@ -306,19 +311,17 @@ internal fun PlayerInteractiveLayer(
                 )
             }
 
-            // Center buffering spinner even while controls are hidden during active playback
             if (state.isBuffering && !controlsVisible && state.isPlaying && !slideSeeking) {
                 CircularProgressIndicator(
                     color = MaterialTheme.colorScheme.secondary,
                     strokeWidth = 3.dp,
                     modifier = Modifier
                         .align(Alignment.Center)
-                        .size(36.dp)
+                        .size(38.dp)
                 )
             }
         }
 
-        // Snora Double-Tap Ripple Overlay (animated chevrons)
         if (doubleTapSeekDeltaSec != 0 && !hasMenuOpen) {
             YouTubeSeekRippleOverlay(
                 seekSeconds = doubleTapSeekDeltaSec,
@@ -326,7 +329,6 @@ internal fun PlayerInteractiveLayer(
             )
         }
 
-        // Snora Full-width Slide Seek Floating Pill
         if (slideSeeking && !hasMenuOpen) {
             SlideSeekFloatingOverlay(
                 targetMs = slideSeekTargetMs,
@@ -338,11 +340,10 @@ internal fun PlayerInteractiveLayer(
             )
         }
 
-        // Brightness / Volume Gesture HUD Pill
         AnimatedVisibility(
             visible = activeHud != GestureHudType.None && !hasMenuOpen,
-            enter = fadeIn(),
-            exit = fadeOut(),
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(160)),
             modifier = if (isFullscreen) {
                 Modifier
                     .align(if (activeHud == GestureHudType.Brightness) Alignment.CenterStart else Alignment.CenterEnd)
@@ -360,7 +361,6 @@ internal fun PlayerInteractiveLayer(
             }
         }
 
-        // Locked Mode Floating Unlock Pill
         AnimatedVisibility(
             visible = isLocked && unlockPillVisible && !hasMenuOpen,
             enter = fadeIn(),
@@ -371,13 +371,14 @@ internal fun PlayerInteractiveLayer(
         ) {
             glassContainer(
                 Modifier
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable {
                         onToggleLock()
                         unlockPillVisible = false
                         controlsVisible = true
                     }
                     .testTag("player_unlock_pill"),
-                RoundedCornerShape(50)
+                RoundedCornerShape(10.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -416,11 +417,13 @@ private fun PrebufferStartOverlay(
 ) {
     val accent = MaterialTheme.colorScheme.secondary
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black.copy(alpha = 0.42f))
     ) {
+        val navIconSize = (minOf(maxWidth, maxHeight) * 0.085f).coerceIn(20.dp, 26.dp)
+
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -433,39 +436,39 @@ private fun PrebufferStartOverlay(
             IconButton(
                 onClick = onBackClick,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .testTag("player_prebuffer_back_button")
             ) {
                 Icon(
                     imageVector = PlayerIcons.ChevronBack,
                     contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(navIconSize)
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
             if (!isSearchingStreams) {
                 IconButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = PlayerIcons.Tune,
                         contentDescription = "Player settings",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size((navIconSize.value * 0.9f).dp)
                     )
                 }
                 if (!isFullscreen) {
                     IconButton(
                         onClick = onToggleFullscreen,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = PlayerIcons.Fullscreen,
                             contentDescription = "Enter fullscreen",
                             tint = Color.White,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(navIconSize)
                         )
                     }
                 }
@@ -494,9 +497,10 @@ private fun PrebufferStartOverlay(
             glassContainer(
                 Modifier
                     .align(Alignment.Center)
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable { onStartPlayback() }
                     .testTag("player_tap_to_start_pill"),
-                RoundedCornerShape(50)
+                RoundedCornerShape(10.dp)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 18.dp, vertical = 11.dp),
@@ -521,7 +525,7 @@ private fun PrebufferStartOverlay(
                                 imageVector = PlayerIcons.Play,
                                 contentDescription = "Start playing",
                                 tint = Color.White,
-                                modifier = Modifier.size(15.dp)
+                                modifier = Modifier.size(16.dp)
                             )
                         }
                     }
@@ -556,22 +560,22 @@ private fun PlayerErrorOverlay(
                 .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBackClick, modifier = Modifier.size(44.dp)) {
+            IconButton(onClick = onBackClick, modifier = Modifier.size(48.dp)) {
                 Icon(
                     imageVector = PlayerIcons.ChevronBack,
                     contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(24.dp)
                 )
             }
             Spacer(modifier = Modifier.weight(1f))
             if (!isFullscreen) {
-                IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onToggleFullscreen, modifier = Modifier.size(48.dp)) {
                     Icon(
                         imageVector = PlayerIcons.Fullscreen,
                         contentDescription = "Enter fullscreen",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }
@@ -595,20 +599,19 @@ private fun PlayerErrorOverlay(
             )
             Row(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(Color.White.copy(alpha = 0.16f))
-                    .border(BorderStroke(0.8.dp, Color.White.copy(alpha = 0.30f)), RoundedCornerShape(50))
                     .clickable { onRetry() }
-                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
                     .testTag("player_error_retry_button"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Icon(PlayerIcons.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(15.dp))
+                Icon(PlayerIcons.Refresh, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                 Text(
                     text = "Retry",
                     color = Color.White,
-                    fontSize = 12.sp,
+                    fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold
                 )
             }
@@ -622,6 +625,7 @@ private fun ActiveControlsHud(
     isFullscreen: Boolean,
     hasEpisodes: Boolean,
     hasServers: Boolean,
+    glassContainer: PlayerGlassContainer,
     slideSeeking: Boolean,
     slideTargetMs: Long,
     onBackClick: () -> Unit,
@@ -652,16 +656,19 @@ private fun ActiveControlsHud(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
                         0.0f to Color.Black.copy(alpha = 0.68f),
-                        0.32f to Color.Black.copy(alpha = 0.18f),
-                        0.68f to Color.Black.copy(alpha = 0.18f),
+                        0.32f to Color.Black.copy(alpha = 0.14f),
+                        0.68f to Color.Black.copy(alpha = 0.14f),
                         1.0f to Color.Black.copy(alpha = 0.78f)
                     )
                 )
             )
     ) {
-        val barWidth16x9 = (maxHeight * 16f / 9f)
-            .coerceAtMost(maxWidth - 36.dp)
-            .coerceAtLeast(240.dp)
+        val minDim = minOf(maxWidth, maxHeight)
+        val topIconSize = (minDim * 0.08f).coerceIn(21.dp, 26.dp)
+        val seekIconSize = (minDim * 0.115f).coerceIn(28.dp, 40.dp)
+        val playIconSize = (minDim * 0.155f).coerceIn(36.dp, 54.dp)
+        val transportSpacing = (maxWidth * 0.085f).coerceIn(28.dp, 58.dp)
+        val landscapeBarWidth = (maxWidth * 0.88f).coerceIn(280.dp, 860.dp)
 
         // Top Bar
         Row(
@@ -680,14 +687,14 @@ private fun ActiveControlsHud(
             IconButton(
                 onClick = onBackClick,
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .testTag("player_controls_back_button")
             ) {
                 Icon(
                     imageVector = PlayerIcons.ChevronBack,
                     contentDescription = if (isFullscreen) "Exit fullscreen" else "Back",
                     tint = Color.White,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(topIconSize)
                 )
             }
 
@@ -708,7 +715,7 @@ private fun ActiveControlsHud(
                     val epMeta = listOfNotNull(
                         state.activeSource?.episodeLabel?.takeIf { it.isNotBlank() },
                         state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-                    ).joinToString(" • ")
+                    ).joinToString(" · ")
                     if (epMeta.isNotBlank()) {
                         Text(
                             text = epMeta,
@@ -723,22 +730,21 @@ private fun ActiveControlsHud(
                 IconButton(
                     onClick = onToggleLock,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("player_fullscreen_lock_button")
                 ) {
                     Icon(
                         imageVector = PlayerIcons.LockOpen,
                         contentDescription = "Lock screen",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size((topIconSize.value * 0.88f).dp)
                     )
                 }
             } else {
-                // Portrait Top Right: ONLY Menu / Tune icon (no CC toggle button)
                 val srcLabel = listOfNotNull(
                     state.activeSource?.episodeLabel?.takeIf { it.isNotBlank() },
                     state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-                ).joinToString(" • ")
+                ).joinToString(" · ")
                 Text(
                     text = srcLabel,
                     color = Color.White.copy(alpha = 0.86f),
@@ -753,31 +759,47 @@ private fun ActiveControlsHud(
                 IconButton(
                     onClick = onOpenSettings,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("player_portrait_settings_button")
                 ) {
                     Icon(
                         imageVector = PlayerIcons.Tune,
                         contentDescription = "Player menu",
                         tint = Color.White,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size((topIconSize.value * 0.90f).dp)
                     )
                 }
             }
         }
 
-        // Center Transport Row (-10s, Play/Pause, +10s)
+        // Snora Center Transport Controls — borderless, zero circular backgrounds, bouncy press & animated icon state
         Row(
             modifier = Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(if (isFullscreen) 44.dp else 28.dp)
+            horizontalArrangement = Arrangement.spacedBy(transportSpacing)
         ) {
+            val replayInteraction = remember { MutableInteractionSource() }
+            val replayPressed by replayInteraction.collectIsPressedAsState()
+            val replayScale by animateFloatAsState(
+                targetValue = if (replayPressed) 0.82f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "replay_scale"
+            )
             Box(
                 modifier = Modifier
-                    .size(if (isFullscreen) 50.dp else 44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .clickable { onSeekBy(-10_000L) }
+                    .size(56.dp)
+                    .graphicsLayer {
+                        scaleX = replayScale
+                        scaleY = replayScale
+                    }
+                    .clickable(
+                        interactionSource = replayInteraction,
+                        indication = ripple(bounded = false, radius = 30.dp, color = Color.White),
+                        onClick = { onSeekBy(-10_000L) }
+                    )
                     .testTag("player_replay_10_button"),
                 contentAlignment = Alignment.Center
             ) {
@@ -785,49 +807,104 @@ private fun ActiveControlsHud(
                     imageVector = PlayerIcons.Replay10,
                     contentDescription = "Rewind 10 seconds",
                     tint = Color.White,
-                    modifier = Modifier.size(if (isFullscreen) 26.dp else 22.dp)
+                    modifier = Modifier.size(seekIconSize)
                 )
             }
 
+            val playInteraction = remember { MutableInteractionSource() }
+            val playPressed by playInteraction.collectIsPressedAsState()
+            val playScale by animateFloatAsState(
+                targetValue = if (playPressed) 0.84f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "play_scale"
+            )
+            val centerStateKey = when {
+                state.isBuffering -> 0
+                state.hasEnded -> 1
+                state.isPlaying -> 2
+                else -> 3
+            }
             Box(
                 modifier = Modifier
-                    .size(if (isFullscreen) 64.dp else 54.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.50f))
-                    .clickable { onTogglePlayPause() }
+                    .size(68.dp)
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                    }
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = ripple(bounded = false, radius = 36.dp, color = Color.White),
+                        onClick = { onTogglePlayPause() }
+                    )
                     .testTag("player_play_pause_button"),
                 contentAlignment = Alignment.Center
             ) {
-                if (state.isBuffering) {
-                    CircularProgressIndicator(
-                        color = Color.White,
-                        strokeWidth = 2.6.dp,
-                        modifier = Modifier.size(if (isFullscreen) 30.dp else 24.dp)
-                    )
-                } else {
-                    Icon(
-                        imageVector = when {
-                            state.hasEnded -> PlayerIcons.Refresh
-                            state.isPlaying -> PlayerIcons.Pause
-                            else -> PlayerIcons.Play
-                        },
-                        contentDescription = when {
-                            state.hasEnded -> "Replay"
-                            state.isPlaying -> "Pause"
-                            else -> "Play"
-                        },
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isFullscreen) 32.dp else 26.dp)
-                    )
+                AnimatedContent(
+                    targetState = centerStateKey,
+                    transitionSpec = {
+                        (scaleIn(
+                            initialScale = 0.72f,
+                            animationSpec = tween(150)
+                        ) + fadeIn(tween(150))) togetherWith (scaleOut(
+                            targetScale = 0.72f,
+                            animationSpec = tween(120)
+                        ) + fadeOut(tween(120)))
+                    },
+                    label = "play_pause_morph"
+                ) { mode ->
+                    when (mode) {
+                        0 -> CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 3.dp,
+                            modifier = Modifier.size((playIconSize.value * 0.78f).dp)
+                        )
+                        1 -> Icon(
+                            imageVector = PlayerIcons.Refresh,
+                            contentDescription = "Replay",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
+                        2 -> Icon(
+                            imageVector = PlayerIcons.Pause,
+                            contentDescription = "Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
+                        else -> Icon(
+                            imageVector = PlayerIcons.Play,
+                            contentDescription = "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
+                    }
                 }
             }
 
+            val forwardInteraction = remember { MutableInteractionSource() }
+            val forwardPressed by forwardInteraction.collectIsPressedAsState()
+            val forwardScale by animateFloatAsState(
+                targetValue = if (forwardPressed) 0.82f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "forward_scale"
+            )
             Box(
                 modifier = Modifier
-                    .size(if (isFullscreen) 50.dp else 44.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.36f))
-                    .clickable { onSeekBy(10_000L) }
+                    .size(56.dp)
+                    .graphicsLayer {
+                        scaleX = forwardScale
+                        scaleY = forwardScale
+                    }
+                    .clickable(
+                        interactionSource = forwardInteraction,
+                        indication = ripple(bounded = false, radius = 30.dp, color = Color.White),
+                        onClick = { onSeekBy(10_000L) }
+                    )
                     .testTag("player_forward_10_button"),
                 contentAlignment = Alignment.Center
             ) {
@@ -835,7 +912,7 @@ private fun ActiveControlsHud(
                     imageVector = PlayerIcons.Forward10,
                     contentDescription = "Forward 10 seconds",
                     tint = Color.White,
-                    modifier = Modifier.size(if (isFullscreen) 26.dp else 22.dp)
+                    modifier = Modifier.size(seekIconSize)
                 )
             }
         }
@@ -844,13 +921,12 @@ private fun ActiveControlsHud(
         if (isFullscreen) {
             Column(
                 modifier = Modifier
-                    .width(barWidth16x9)
+                    .width(landscapeBarWidth)
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Seekbar Row: Played left, SleekSeekBar center, Total right
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
@@ -858,7 +934,7 @@ private fun ActiveControlsHud(
                     Text(
                         text = formatDurationMs(displayPos),
                         color = Color.White.copy(alpha = 0.94f),
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                     SleekSeekBar(
@@ -876,26 +952,27 @@ private fun ActiveControlsHud(
                         },
                         modifier = Modifier
                             .weight(1f)
-                            .padding(horizontal = 10.dp)
+                            .padding(horizontal = 12.dp)
                     )
                     Text(
                         text = formatDurationMs(duration),
                         color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 11.5.sp,
+                        fontSize = 12.sp,
                         fontWeight = FontWeight.Medium
                     )
                 }
 
-                // Compact Action Row below Seekbar: Adjust, Server, Episode, Fill/Fit/Crop
+                // Landscape Bottom Frosted Glass Action Buttons (10dp subtle corner, zero border stroke)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     LandscapeBottomActionButton(
                         icon = PlayerIcons.Tune,
                         label = "Adjust",
                         tag = "player_landscape_adjust_button",
+                        glassContainer = glassContainer,
                         onClick = onOpenSettings
                     )
                     if (hasServers) {
@@ -903,6 +980,7 @@ private fun ActiveControlsHud(
                             icon = PlayerIcons.Servers,
                             label = "Server",
                             tag = "player_landscape_servers_button",
+                            glassContainer = glassContainer,
                             onClick = onOpenServers
                         )
                     }
@@ -911,6 +989,7 @@ private fun ActiveControlsHud(
                             icon = PlayerIcons.Episodes,
                             label = "Episode",
                             tag = "player_landscape_episodes_button",
+                            glassContainer = glassContainer,
                             onClick = onOpenEpisodes
                         )
                     }
@@ -918,12 +997,12 @@ private fun ActiveControlsHud(
                         icon = PlayerIcons.AspectRatio,
                         label = state.resizeMode.label,
                         tag = "player_resize_mode_button",
+                        glassContainer = glassContainer,
                         onClick = onCycleResizeMode
                     )
                 }
             }
         } else {
-            // Portrait Bottom Row: Played time + SleekSeekBar + Duration + Fullscreen icon
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -963,14 +1042,14 @@ private fun ActiveControlsHud(
                 IconButton(
                     onClick = onToggleFullscreen,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("player_enter_fullscreen_button")
                 ) {
                     Icon(
                         imageVector = PlayerIcons.Fullscreen,
                         contentDescription = "Enter fullscreen",
                         tint = Color.White,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size((topIconSize.value * 0.92f).dp)
                     )
                 }
             }
@@ -983,31 +1062,35 @@ private fun LandscapeBottomActionButton(
     icon: ImageVector,
     label: String,
     tag: String,
+    glassContainer: PlayerGlassContainer,
     onClick: () -> Unit
 ) {
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color.Black.copy(alpha = 0.44f))
-            .border(BorderStroke(0.7.dp, Color.White.copy(alpha = 0.24f)), RoundedCornerShape(50))
+    val shape = RoundedCornerShape(10.dp)
+    glassContainer(
+        Modifier
+            .clip(shape)
             .clickable { onClick() }
-            .padding(horizontal = 12.dp, vertical = 6.dp)
             .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp)
+        shape
     ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = label,
-            tint = Color.White,
-            modifier = Modifier.size(14.dp)
-        )
-        Text(
-            text = label,
-            color = Color.White,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1
-        )
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = Color.White,
+                modifier = Modifier.size(15.dp)
+            )
+            Text(
+                text = label,
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+        }
     }
 }

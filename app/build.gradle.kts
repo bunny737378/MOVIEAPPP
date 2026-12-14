@@ -123,7 +123,7 @@ dependencies {
     implementation(libs.coil3.network.okhttp)
 
     // Moved to :provider module
-    // implementation(libs.okhttp)
+    implementation(libs.okhttp)
     // implementation(libs.okhttp.brotli)
     // implementation(libs.okhttp.dnsoverhttps)
     // implementation(libs.nicehttp)

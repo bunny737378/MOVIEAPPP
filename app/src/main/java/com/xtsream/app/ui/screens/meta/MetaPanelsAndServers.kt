@@ -118,7 +118,7 @@ internal fun HardDockedPanel(
                     .fillMaxWidth()
                     .height(panelHeight)
                     .offset { IntOffset(0, dragOffsetPx.value.roundToInt().coerceAtLeast(0)) }
-                    .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                    .clip(RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp))
                     .background(AppColors.Surface)
                     .navigationBarsPadding()
             ) {
@@ -252,8 +252,7 @@ internal fun DescriptionPanelBody(
                     .width(92.dp)
                     .aspectRatio(2f / 3f)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.SurfaceCard)
-                    .border(0.75.dp, AppColors.BorderSubtle, RoundedCornerShape(10.dp)),
+                    .background(AppColors.SurfaceCard),
                 contentAlignment = Alignment.Center
             ) {
                 if (!posterUrl.isNullOrBlank()) {
@@ -304,8 +303,7 @@ internal fun DescriptionPanelBody(
                         Row(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
-                                .background(AppColors.Gold.copy(alpha = 0.14f))
-                                .border(0.6.dp, AppColors.Gold.copy(alpha = 0.36f), RoundedCornerShape(50))
+                                .background(AppColors.Gold.copy(alpha = 0.16f))
                                 .padding(horizontal = 8.dp, vertical = 3.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(3.dp)
@@ -325,7 +323,6 @@ internal fun DescriptionPanelBody(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(AppColors.SurfaceCard)
-                                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(50))
                                 .padding(horizontal = 9.dp, vertical = 3.dp)
                         ) {
                             Text(
@@ -346,9 +343,8 @@ internal fun DescriptionPanelBody(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                     .padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -373,9 +369,8 @@ internal fun DescriptionPanelBody(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                     .padding(horizontal = 16.dp, vertical = 6.dp)
             ) {
                 detailRows.forEachIndexed { index, (label, value) ->
@@ -469,12 +464,7 @@ internal fun RangeGridPanelBody(
                             .weight(1f)
                             .height(44.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (selected) AppColors.Primary else Color.Transparent)
-                            .border(
-                                width = if (selected) 0.dp else 0.8.dp,
-                                color = if (selected) Color.Transparent else AppColors.Border,
-                                shape = RoundedCornerShape(10.dp)
-                            )
+                            .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
                             .clickable { onSelectRange(chunkIdx) }
                             .testTag("meta_range_option_$chunkIdx"),
                         contentAlignment = Alignment.Center
@@ -512,12 +502,8 @@ internal fun MinimizedStreamFloatingBox(
         modifier = Modifier
             .width(138.dp)
             .heightIn(min = 54.dp)
-            .clip(RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(10.dp))
             .background(AppColors.SurfaceElevated)
-            .border(
-                border = BorderStroke(0.8.dp, AppColors.Border),
-                shape = RoundedCornerShape(12.dp)
-            )
             .clickable { onExpand() }
             .padding(horizontal = 12.dp, vertical = 9.dp)
             .testTag("meta_minimized_servers_box"),
@@ -653,9 +639,12 @@ internal fun StreamServersPanelBody(
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(14.dp))
-                        OutlinedButton(
+                        androidx.compose.material3.Button(
                             onClick = onRetry,
-                            border = BorderStroke(1.dp, AppColors.BorderStrong),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                containerColor = AppColors.SurfaceCard,
+                                contentColor = AppColors.TextPrimary
+                            ),
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier.testTag("meta_servers_retry_button")
                         ) {
@@ -714,11 +703,6 @@ private fun ServerFilterDropdownPill(
                 .height(30.dp)
                 .clip(RoundedCornerShape(50))
                 .background(if (isActive) AppColors.Primary else AppColors.SurfaceCard)
-                .border(
-                    width = if (isActive) 0.dp else 0.75.dp,
-                    color = if (isActive) Color.Transparent else AppColors.Border,
-                    shape = RoundedCornerShape(50)
-                )
                 .clickable { expanded = true }
                 .padding(horizontal = 12.dp)
                 .testTag(tag),
@@ -744,7 +728,7 @@ private fun ServerFilterDropdownPill(
             expanded = expanded,
             onDismissRequest = { expanded = false },
             containerColor = AppColors.SurfaceElevated,
-            shape = RoundedCornerShape(12.dp)
+            shape = RoundedCornerShape(10.dp)
         ) {
             DropdownMenuItem(
                 text = {
@@ -799,148 +783,144 @@ private fun StreamServerRow(
     isSelected: Boolean,
     onClick: () -> Unit
 ) {
-    Column(
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (isSelected) AppColors.Accent.copy(alpha = 0.12f) else Color.Transparent)
             .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 9.dp)
+            .padding(horizontal = 18.dp, vertical = 10.dp)
             .testTag("meta_server_row_$index"),
-        verticalArrangement = Arrangement.spacedBy(5.dp)
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            AutoFitSingleLineText(
-                text = server.name,
-                color = if (isSelected) AppColors.Accent else AppColors.TextPrimary,
-                maxFontSizeSp = 13f,
-                minFontSizeSp = 9f,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                modifier = Modifier.weight(1f)
-            )
-            if (isSelected) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AppColors.Accent)
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "ACTIVE",
-                        color = Color.White,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
-        ) {
-            if (server.qualityLabel.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AppColors.Primary)
-                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
-                ) {
-                    Text(
-                        text = server.qualityLabel,
-                        color = AppColors.OnPrimary,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                AutoFitSingleLineText(
+                    text = server.name,
+                    color = if (isSelected) AppColors.Accent else AppColors.TextPrimary,
+                    maxFontSizeSp = 13.5f,
+                    minFontSizeSp = 9.5f,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f)
+                )
             }
 
-            if (server.typeBadge.isNotBlank()) {
-                Box(
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (server.qualityLabel.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AppColors.Primary)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = server.qualityLabel,
+                            color = AppColors.OnPrimary,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                if (server.typeBadge.isNotBlank()) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(AppColors.SurfaceCard)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = server.typeBadge,
+                            color = AppColors.TextSecondary,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+
+                Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(AppColors.SurfaceCard)
-                        .border(0.6.dp, AppColors.Border, RoundedCornerShape(50))
-                        .padding(horizontal = 7.dp, vertical = 1.5.dp)
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
+                    Icon(
+                        imageVector = AppIcons.ClosedCaption,
+                        contentDescription = "Subtitles",
+                        tint = AppColors.Primary,
+                        modifier = Modifier.size(10.5.dp)
+                    )
                     Text(
-                        text = server.typeBadge,
-                        color = AppColors.TextSecondary,
+                        text = "${server.subtitleCount}",
+                        color = AppColors.TextPrimary,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1
                     )
                 }
-            }
 
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, AppColors.Border, RoundedCornerShape(50))
-                    .padding(horizontal = 7.dp, vertical = 1.5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)
-            ) {
-                Icon(
-                    imageVector = AppIcons.ClosedCaption,
-                    contentDescription = "Subtitles",
-                    tint = AppColors.Primary,
-                    modifier = Modifier.size(10.5.dp)
-                )
-                Text(
-                    text = "${server.subtitleCount}",
-                    color = AppColors.TextPrimary,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 1
-                )
-            }
+                if (!server.audioTag.isNullOrBlank()) {
+                    val audioTag = server.audioTag.orEmpty()
+                    val isDub = audioTag.equals("Dub", ignoreCase = true)
+                    val pillBg = if (isDub) AppColors.DubPill else AppColors.SubPill
+                    val icon = if (isDub) AppIcons.Mic else AppIcons.ClosedCaption
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(pillBg)
+                            .padding(horizontal = 8.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = audioTag,
+                            tint = AppColors.AudioBadgeInk,
+                            modifier = Modifier.size(10.dp)
+                        )
+                        Text(
+                            text = audioTag,
+                            color = AppColors.AudioBadgeInk,
+                            fontSize = 9.5.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
+                        )
+                    }
+                }
 
-            if (!server.audioTag.isNullOrBlank()) {
-                val audioTag = server.audioTag.orEmpty()
-                val isDub = audioTag.equals("Dub", ignoreCase = true)
-                val pillBg = if (isDub) AppColors.DubPill else AppColors.SubPill
-                val icon = if (isDub) AppIcons.Mic else AppIcons.ClosedCaption
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(pillBg)
-                        .padding(horizontal = 7.dp, vertical = 1.5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = audioTag,
-                        tint = AppColors.AudioBadgeInk,
-                        modifier = Modifier.size(10.dp)
-                    )
+                if (!server.extraInfo.isNullOrBlank()) {
                     Text(
-                        text = audioTag,
-                        color = AppColors.AudioBadgeInk,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
+                        text = server.extraInfo.orEmpty(),
+                        color = AppColors.TextMuted,
+                        fontSize = 10.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
+        }
 
-            if (!server.extraInfo.isNullOrBlank()) {
-                Text(
-                    text = server.extraInfo.orEmpty(),
-                    color = AppColors.TextMuted,
-                    fontSize = 10.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+        if (isSelected) {
+            Icon(
+                imageVector = AppIcons.Check,
+                contentDescription = "Playing server",
+                tint = AppColors.Accent,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

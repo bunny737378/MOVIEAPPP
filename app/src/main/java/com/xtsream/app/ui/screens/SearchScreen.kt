@@ -768,7 +768,6 @@ fun SearchFilterBottomSheet(
                         .height(44.dp)
                         .clip(RoundedCornerShape(10.dp))
                         .background(AppColors.SurfaceCard)
-                        .border(0.8.dp, AppColors.Border, RoundedCornerShape(10.dp))
                         .padding(horizontal = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {

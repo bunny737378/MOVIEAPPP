@@ -11,12 +11,9 @@ enum class AppThemePreset(
     val label: String,
     val subtitle: String
 ) {
-    SYSTEM("system", "System", "Follow device theme"),
-    LIGHT("light", "Light", "Clean bright daylight surface"),
-    DARK("dark", "Dark", "Deep charcoal studio look"),
-    OBSIDIAN("obsidian", "Crimson", "True obsidian black & crimson"),
-    MIDNIGHT("midnight", "Midnight", "Cool slate & cobalt blue"),
-    EMERALD("emerald", "Emerald", "Editorial noir & emerald green");
+    SYSTEM("system", "System", "Follow device appearance"),
+    DARK("dark", "Dark", "Deep slate #101114 & #1E1F22"),
+    MIDNIGHT("midnight", "Midnight", "Cool cobalt & deep navy");
 
     companion object {
         fun fromId(id: String?): AppThemePreset =

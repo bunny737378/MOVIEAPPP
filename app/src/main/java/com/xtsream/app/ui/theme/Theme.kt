@@ -53,103 +53,78 @@ data class AppThemePalette(
 
 private val DarkPalette = AppThemePalette(
     isLight = false,
-    background = Color(0xFF121215),
-    surface = Color(0xFF1A1A1F),
-    surfaceCard = Color(0xFF23232A),
-    surfaceElevated = Color(0xFF2C2C35),
-    navBarBg = Color(0xFF16161B),
-    divider = Color(0xFF2A2A32),
-    border = Color(0xFF34343E),
-    borderStrong = Color(0xFF474754),
+    background = Color(0xFF101114),
+    surface = Color(0xFF17181C),
+    surfaceCard = Color(0xFF1E1F22),
+    surfaceElevated = Color(0xFF27282D),
+    navBarBg = Color(0xFF141519),
+    divider = Color(0xFF26272C),
+    border = Color(0xFF31333B),
+    borderStrong = Color(0xFF424550),
     borderSubtle = Color.White.copy(alpha = 0.08f),
-    primary = Color(0xFFF5F5F7),
-    onPrimary = Color(0xFF121215),
-    accent = Color(0xFFD92632),
+    primary = Color(0xFFF4F5F7),
+    onPrimary = Color(0xFF101114),
+    accent = Color(0xFF4F8BFF),
     gold = Color(0xFFF5BE18),
     onGold = Color(0xFF161209),
-    subPill = Color(0xFFF5F5F7),
-    dubPill = Color(0xFFF5F5F7),
-    audioBadgeInk = Color(0xFF111114),
-    typePill = Color(0xFF2F2F3B),
-    episodePill = Color(0xFF2F2F3B),
+    subPill = Color(0xFFF4F5F7),
+    dubPill = Color(0xFFF4F5F7),
+    audioBadgeInk = Color(0xFF101114),
+    typePill = Color(0xFF2A2C33),
+    episodePill = Color(0xFF2A2C33),
     subGreen = Color(0xFF4ADE80),
     dubBlue = Color(0xFF60A5FA),
     success = Color(0xFF34D399),
     warning = Color(0xFFFBBF24),
-    danger = Color(0xFFEF4444),
-    textPrimary = Color(0xFFF4F4F6),
-    textSecondary = Color(0xFFA8A8B3),
-    textMuted = Color(0xFF787885)
+    danger = Color(0xFFF59E0B),
+    textPrimary = Color(0xFFF4F5F7),
+    textSecondary = Color(0xFFA9ADB8),
+    textMuted = Color(0xFF777C8A)
 )
 
 private val LightPalette = AppThemePalette(
     isLight = true,
-    background = Color(0xFFF6F6F8),
+    background = Color(0xFFF6F7FA),
     surface = Color(0xFFFFFFFF),
-    surfaceCard = Color(0xFFECEEF3),
-    surfaceElevated = Color(0xFFE2E5EC),
-    navBarBg = Color(0xFFF2F3F7),
-    divider = Color(0xFFDCDFE7),
-    border = Color(0xFFCFD4DF),
-    borderStrong = Color(0xFFB5BCCB),
+    surfaceCard = Color(0xFFECEEF4),
+    surfaceElevated = Color(0xFFE2E5EE),
+    navBarBg = Color(0xFFF1F3F8),
+    divider = Color(0xFFDCDFE8),
+    border = Color(0xFFCFD4E0),
+    borderStrong = Color(0xFFB3BACB),
     borderSubtle = Color.Black.copy(alpha = 0.08f),
-    primary = Color(0xFF14151A),
+    primary = Color(0xFF12141A),
     onPrimary = Color(0xFFFFFFFF),
-    accent = Color(0xFFD92632),
+    accent = Color(0xFF3B82F6),
     gold = Color(0xFFD99B00),
     onGold = Color(0xFFFFFFFF),
-    subPill = Color(0xFF14151A),
-    dubPill = Color(0xFF14151A),
+    subPill = Color(0xFF12141A),
+    dubPill = Color(0xFF12141A),
     audioBadgeInk = Color(0xFFFFFFFF),
-    typePill = Color(0xFFDEE2EC),
-    episodePill = Color(0xFFDEE2EC),
+    typePill = Color(0xFFDEE2EE),
+    episodePill = Color(0xFFDEE2EE),
     subGreen = Color(0xFF15803D),
     dubBlue = Color(0xFF1D4ED8),
     success = Color(0xFF059669),
     warning = Color(0xFFD97706),
-    danger = Color(0xFFDC2626),
+    danger = Color(0xFFD97706),
     textPrimary = Color(0xFF121318),
     textSecondary = Color(0xFF4B505E),
     textMuted = Color(0xFF757B8A)
 )
 
-private val ObsidianPalette = DarkPalette.copy(
-    background = Color(0xFF08080A),
-    surface = Color(0xFF111114),
-    surfaceCard = Color(0xFF19191E),
-    surfaceElevated = Color(0xFF23232A),
-    navBarBg = Color(0xFF0D0D10),
-    divider = Color(0xFF222229),
-    border = Color(0xFF2E2E37),
-    accent = Color(0xFFE50914)
-)
-
 private val MidnightPalette = DarkPalette.copy(
-    background = Color(0xFF0D1119),
-    surface = Color(0xFF141A26),
-    surfaceCard = Color(0xFF1C2434),
-    surfaceElevated = Color(0xFF242F42),
-    navBarBg = Color(0xFF101520),
-    divider = Color(0xFF253042),
-    border = Color(0xFF314057),
-    borderStrong = Color(0xFF465A78),
-    accent = Color(0xFF3B82F6),
-    typePill = Color(0xFF263348),
-    episodePill = Color(0xFF263348)
-)
-
-private val EmeraldPalette = DarkPalette.copy(
-    background = Color(0xFF0B1311),
-    surface = Color(0xFF121D1A),
-    surfaceCard = Color(0xFF192824),
-    surfaceElevated = Color(0xFF22352F),
-    navBarBg = Color(0xFF0E1715),
-    divider = Color(0xFF243731),
-    border = Color(0xFF314B43),
-    borderStrong = Color(0xFF44675C),
-    accent = Color(0xFF10B981),
-    typePill = Color(0xFF223630),
-    episodePill = Color(0xFF223630)
+    background = Color(0xFF0C1018),
+    surface = Color(0xFF131926),
+    surfaceCard = Color(0xFF1B2333),
+    surfaceElevated = Color(0xFF232E42),
+    navBarBg = Color(0xFF0F1420),
+    divider = Color(0xFF242F42),
+    border = Color(0xFF303F57),
+    borderStrong = Color(0xFF455978),
+    accent = Color(0xFF5B9BFF),
+    typePill = Color(0xFF253247),
+    episodePill = Color(0xFF253247)
 )
 
 val LocalAppThemeColors = staticCompositionLocalOf { DarkPalette }
@@ -157,11 +132,8 @@ val LocalAppThemeColors = staticCompositionLocalOf { DarkPalette }
 fun resolvePaletteForPreset(preset: AppThemePreset, systemDark: Boolean): AppThemePalette {
     return when (preset) {
         AppThemePreset.SYSTEM -> if (systemDark) DarkPalette else LightPalette
-        AppThemePreset.LIGHT -> LightPalette
         AppThemePreset.DARK -> DarkPalette
-        AppThemePreset.OBSIDIAN -> ObsidianPalette
         AppThemePreset.MIDNIGHT -> MidnightPalette
-        AppThemePreset.EMERALD -> EmeraldPalette
     }
 }
 

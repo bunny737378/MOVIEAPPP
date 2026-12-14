@@ -1070,6 +1070,31 @@ object AppIcons {
         }
     }
 
+    val Pause: ImageVector by lazy {
+        icon("Pause") {
+            path(fill = strokeInk) {
+                moveTo(6.6f, 5.2f)
+                curveTo(6.6f, 4.54f, 7.14f, 4f, 7.8f, 4f)
+                horizontalLineTo(9.8f)
+                curveTo(10.46f, 4f, 11f, 4.54f, 11f, 5.2f)
+                verticalLineTo(18.8f)
+                curveTo(11f, 19.46f, 10.46f, 20f, 9.8f, 20f)
+                horizontalLineTo(7.8f)
+                curveTo(7.14f, 20f, 6.6f, 19.46f, 6.6f, 18.8f)
+                close()
+                moveTo(13f, 5.2f)
+                curveTo(13f, 4.54f, 13.54f, 4f, 14.2f, 4f)
+                horizontalLineTo(16.2f)
+                curveTo(16.86f, 4f, 17.4f, 4.54f, 17.4f, 5.2f)
+                verticalLineTo(18.8f)
+                curveTo(17.4f, 19.46f, 16.86f, 20f, 16.2f, 20f)
+                horizontalLineTo(14.2f)
+                curveTo(13.54f, 20f, 13f, 19.46f, 13f, 18.8f)
+                close()
+            }
+        }
+    }
+
     val Star: ImageVector by lazy {
         icon("Star") {
             path(fill = strokeInk) {

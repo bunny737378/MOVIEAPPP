@@ -121,13 +121,8 @@ fun BlurSettingsScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(230.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(
-                        width = 0.8.dp,
-                        color = AppColors.Border,
-                        shape = RoundedCornerShape(18.dp)
-                    )
                     .testTag("blur_preview_box")
             ) {
                 val blurMod = if (supportsGpuBlur && blurRadius > 0.25f) {
@@ -198,7 +193,6 @@ fun BlurSettingsScreen(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(AppColors.SurfaceElevated.copy(alpha = 0.85f))
-                                .border(0.75.dp, AppColors.Border, RoundedCornerShape(50))
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
                             Text(
@@ -216,9 +210,8 @@ fun BlurSettingsScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(AppColors.SurfaceCard)
-                    .border(0.6.dp, AppColors.Border, RoundedCornerShape(14.dp))
                     .padding(horizontal = 16.dp, vertical = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {

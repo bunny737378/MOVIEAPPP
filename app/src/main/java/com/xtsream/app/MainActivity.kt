@@ -58,6 +58,8 @@ import com.xtsream.app.data.AppThemeStore
 import com.xtsream.app.data.BlurSettingsStore
 import com.xtsream.app.data.SubtitlePrefsStore
 import com.xtsream.app.data.WatchlistStore
+import com.xtsream.app.download.DownloadItem
+import com.xtsream.app.download.DownloadStore
 import com.xtsream.app.ui.components.AppBottomBar
 import com.xtsream.app.ui.components.AppToastHost
 import com.xtsream.app.ui.components.CloudflareVerifyDialog
@@ -66,6 +68,7 @@ import com.xtsream.app.ui.components.MainTab
 import com.xtsream.app.ui.components.glassBlurSource
 import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.screens.BlurSettingsScreen
+import com.xtsream.app.ui.screens.DownloadsScreen
 import com.xtsream.app.ui.screens.HomeScreen
 import com.xtsream.app.ui.screens.ProvidersScreen
 import com.xtsream.app.ui.screens.SearchScreen
@@ -92,6 +95,7 @@ private sealed class AppOverlay(val id: Long = System.nanoTime()) {
     class SeeAll(val source: SeeAllSource) : AppOverlay()
     class Meta(val item: MediaCardItem, val originBounds: Rect? = null) : AppOverlay()
     class BlurSettings : AppOverlay()
+    class Downloads : AppOverlay()
 }
 
 class MainActivity : AppCompatActivity() {
@@ -186,6 +190,7 @@ class MainActivity : AppCompatActivity() {
         runCatching { BlurSettingsStore.init(applicationContext) }
         runCatching { AppThemeStore.init(applicationContext) }
         runCatching { SubtitlePrefsStore.init(applicationContext) }
+        runCatching { DownloadStore.init(applicationContext) }
 
         handleViewVideoIntent(intent)
 
@@ -212,6 +217,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 MovieAppRoot(
                     localVideoSource = localSource,
+                    onPlayOfflineDownload = { dl -> externalVideoSource.value = dl.toPlaybackSource() },
                     onCloseLocalVideo = { externalVideoSource.value = null }
                 )
             }
@@ -265,6 +271,7 @@ class MainActivity : AppCompatActivity() {
 @Composable
 private fun MovieAppRoot(
     localVideoSource: PlaybackSource?,
+    onPlayOfflineDownload: (DownloadItem) -> Unit,
     onCloseLocalVideo: () -> Unit
 ) {
     val context = LocalContext.current
@@ -298,6 +305,10 @@ private fun MovieAppRoot(
 
     fun openBlurSettings() {
         overlayStack.add(AppOverlay.BlurSettings())
+    }
+
+    fun openDownloads() {
+        overlayStack.add(AppOverlay.Downloads())
     }
 
     val backProgress = remember { Animatable(0f) }
@@ -437,7 +448,8 @@ private fun MovieAppRoot(
                     )
 
                     MainTab.Library -> WatchlistScreen(
-                        onMediaClick = ::openMeta
+                        onMediaClick = ::openMeta,
+                        onOpenDownloads = ::openDownloads
                     )
 
                     MainTab.Providers -> ProvidersScreen(onBack = null)
@@ -488,7 +500,9 @@ private fun MovieAppRoot(
                     onResetBackProgress = { backProgress.snapTo(0f) },
                     onStartClose = { closingOverlayIds[overlay.id] = true },
                     onFinishClose = { popOverlayById(overlay.id) },
-                    onMediaClick = ::openMeta
+                    onMediaClick = ::openMeta,
+                    onOpenDownloads = ::openDownloads,
+                    onPlayOfflineDownload = onPlayOfflineDownload
                 )
             }
         }
@@ -583,7 +597,7 @@ private fun LocalVideoPlayerOverlay(
                         blurRadiusDp = currentBlur,
                         shape = shape,
                         tintColor = currentNavBg.copy(alpha = 0.68f),
-                        borderColor = ComposeColor.White.copy(alpha = 0.22f),
+                        borderColor = null,
                         modifier = mod,
                         content = content
                     )
@@ -601,6 +615,8 @@ private fun LocalVideoPlayerOverlay(
             )
         }
     }
+
+    val portraitSheetGlassState = rememberGlassBlurState()
 
     Box(
         modifier = Modifier
@@ -633,7 +649,14 @@ private fun LocalVideoPlayerOverlay(
                         .weight(1f)
                         .navigationBarsPadding()
                 ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .glassBlurSource(portraitSheetGlassState)
+                            .background(AppColors.Background)
+                    )
                     if (showPortraitMenu) {
+                        val navBg = AppColors.NavBarBg
                         PlayerPortraitMenuSheet(
                             state = state,
                             onSelectVideoTrack = { playerEngine.selectVideoTrack(it) },
@@ -641,7 +664,18 @@ private fun LocalVideoPlayerOverlay(
                             onSelectSubtitleTrack = { playerEngine.selectSubtitleTrack(it) },
                             onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
                             onCycleResizeMode = { playerEngine.cycleResizeMode() },
-                            onDismiss = { showPortraitMenu = false }
+                            onDismiss = { showPortraitMenu = false },
+                            glassContainer = { mod, shape, content ->
+                                GlassBackdropBox(
+                                    glassState = portraitSheetGlassState,
+                                    blurRadiusDp = blurRadius,
+                                    shape = shape,
+                                    tintColor = navBg.copy(alpha = 0.78f),
+                                    borderColor = null,
+                                    modifier = mod,
+                                    content = content
+                                )
+                            }
                         )
                     }
                 }
@@ -662,7 +696,9 @@ private fun OverlayAnimatedLayer(
     onResetBackProgress: suspend () -> Unit,
     onStartClose: () -> Unit,
     onFinishClose: () -> Unit,
-    onMediaClick: (MediaCardItem, Rect?) -> Unit
+    onMediaClick: (MediaCardItem, Rect?) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPlayOfflineDownload: (DownloadItem) -> Unit
 ) {
     val density = LocalDensity.current
     val animProgress = remember(overlay.id) { Animatable(0f) }
@@ -784,7 +820,9 @@ private fun OverlayAnimatedLayer(
         RenderOverlayScreen(
             overlay = overlay,
             onBack = { if (!isClosing) onStartClose() },
-            onMediaClick = onMediaClick
+            onMediaClick = onMediaClick,
+            onOpenDownloads = onOpenDownloads,
+            onPlayOfflineDownload = onPlayOfflineDownload
         )
     }
 }
@@ -793,7 +831,9 @@ private fun OverlayAnimatedLayer(
 private fun RenderOverlayScreen(
     overlay: AppOverlay,
     onBack: () -> Unit,
-    onMediaClick: (MediaCardItem, Rect?) -> Unit
+    onMediaClick: (MediaCardItem, Rect?) -> Unit,
+    onOpenDownloads: () -> Unit,
+    onPlayOfflineDownload: (DownloadItem) -> Unit
 ) {
     when (overlay) {
         is AppOverlay.SeeAll -> SeeAllScreen(
@@ -804,10 +844,15 @@ private fun RenderOverlayScreen(
         is AppOverlay.Meta -> MetaScreen(
             item = overlay.item,
             onBack = onBack,
-            onMediaClick = onMediaClick
+            onMediaClick = onMediaClick,
+            onOpenDownloads = onOpenDownloads
         )
         is AppOverlay.BlurSettings -> BlurSettingsScreen(
             onBack = onBack
+        )
+        is AppOverlay.Downloads -> DownloadsScreen(
+            onBack = onBack,
+            onPlayDownload = onPlayOfflineDownload
         )
     }
 }

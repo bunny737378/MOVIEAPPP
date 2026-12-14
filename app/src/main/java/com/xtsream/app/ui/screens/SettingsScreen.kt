@@ -84,6 +84,7 @@ fun SettingsScreen(
     val dnsKey = ProviderController.DNS_PREF_KEY
     var selectedDns by remember(dnsKey) { mutableIntStateOf(prefs.getInt(dnsKey, 0)) }
     var showDnsDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
     var cacheBreakdown by remember { mutableStateOf(CacheBreakdown()) }
     var isClearingCache by remember { mutableStateOf(false) }
 
@@ -149,7 +150,6 @@ fun SettingsScreen(
                 modifier = Modifier
                     .clip(RoundedCornerShape(50))
                     .background(AppColors.SurfaceCard)
-                    .border(0.7.dp, AppColors.BorderSubtle, RoundedCornerShape(50))
                     .padding(horizontal = 12.dp, vertical = 5.dp)
             ) {
                 Text(
@@ -168,37 +168,18 @@ fun SettingsScreen(
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 112.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // 1. Themes Picker Section
-            item(key = "themes_section") {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    SettingsSectionTitle(title = "THEMES")
-                    LazyRow(
-                        contentPadding = PaddingValues(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        items(AppThemePreset.entries, key = { it.id }) { preset ->
-                            val previewPalette = remember(preset, systemDark) {
-                                resolvePaletteForPreset(preset, systemDark)
-                            }
-                            val selected = preset == activeThemePreset
-                            ThemePresetCard(
-                                preset = preset,
-                                bgSwatch = previewPalette.background,
-                                surfaceSwatch = previewPalette.surfaceCard,
-                                accentSwatch = previewPalette.accent,
-                                textSwatch = previewPalette.textPrimary,
-                                selected = selected,
-                                onClick = { AppThemeStore.setThemePreset(preset) }
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 2. Appearance / Blur Group
+            // 1. Appearance Group (Theme + Glassmorphism & Blur)
             item(key = "appearance_group") {
-                SettingsGroupCard(title = "GLASSMORPHISM & DISPLAY") {
+                SettingsGroupCard(title = "APPEARANCE") {
+                    SettingsCardRow(
+                        icon = AppIcons.Star,
+                        title = "Theme",
+                        subtitle = "${activeThemePreset.label} • ${activeThemePreset.subtitle}",
+                        showChevron = true,
+                        modifier = Modifier.testTag("settings_theme_row"),
+                        onClick = { showThemeDialog = true }
+                    )
+                    GroupDivider()
                     SettingsCardRow(
                         icon = AppIcons.BlurOn,
                         title = "Glassmorphism & Blur",
@@ -345,11 +326,90 @@ fun SettingsScreen(
         }
     }
 
+    if (showThemeDialog) {
+        AlertDialog(
+            onDismissRequest = { showThemeDialog = false },
+            containerColor = AppColors.SurfaceElevated,
+            titleContentColor = AppColors.TextPrimary,
+            shape = RoundedCornerShape(10.dp),
+            title = { Text("Theme", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AppThemePreset.entries.forEach { preset ->
+                        val previewPalette = remember(preset, systemDark) {
+                            resolvePaletteForPreset(preset, systemDark)
+                        }
+                        val isSelected = preset == activeThemePreset
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
+                                    else Color.Transparent
+                                )
+                                .clickable {
+                                    AppThemeStore.setThemePreset(preset)
+                                    showThemeDialog = false
+                                }
+                                .padding(horizontal = 10.dp, vertical = 10.dp)
+                                .testTag("settings_theme_${preset.id}"),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(previewPalette.background)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(16.dp)
+                                        .clip(CircleShape)
+                                        .background(previewPalette.surfaceCard)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = preset.label,
+                                    color = AppColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                )
+                                Text(
+                                    text = preset.subtitle,
+                                    color = AppColors.TextMuted,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = AppColors.Accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showThemeDialog = false }) {
+                    Text("Close", color = AppColors.Primary)
+                }
+            }
+        )
+    }
+
     if (showDnsDialog) {
         AlertDialog(
             onDismissRequest = { showDnsDialog = false },
-            containerColor = AppColors.Surface,
+            containerColor = AppColors.SurfaceElevated,
             titleContentColor = AppColors.TextPrimary,
+            shape = RoundedCornerShape(10.dp),
             title = { Text("DNS over HTTPS", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -359,6 +419,10 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(8.dp))
+                                .background(
+                                    if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
+                                    else Color.Transparent
+                                )
                                 .clickable {
                                     selectedDns = option.id
                                     prefs.edit().putInt(dnsKey, option.id).apply()
@@ -366,21 +430,10 @@ fun SettingsScreen(
                                     showDnsDialog = false
                                     AppToastManager.showSuccess("DNS set to ${option.label}")
                                 }
-                                .padding(horizontal = 8.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(18.dp)
-                                    .clip(CircleShape)
-                                    .border(
-                                        width = if (isSelected) 5.dp else 1.5.dp,
-                                        color = if (isSelected) AppColors.Primary else AppColors.TextMuted,
-                                        shape = CircleShape
-                                    )
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = option.label,
                                     color = AppColors.TextPrimary,
@@ -388,6 +441,14 @@ fun SettingsScreen(
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
                                 Text(option.subtitle, color = AppColors.TextMuted, fontSize = 11.sp)
+                            }
+                            if (isSelected) {
+                                Icon(
+                                    imageVector = AppIcons.Check,
+                                    contentDescription = "Selected",
+                                    tint = AppColors.Accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
                         }
                     }
@@ -399,107 +460,6 @@ fun SettingsScreen(
                 }
             }
         )
-    }
-}
-
-@Composable
-private fun ThemePresetCard(
-    preset: AppThemePreset,
-    bgSwatch: Color,
-    surfaceSwatch: Color,
-    accentSwatch: Color,
-    textSwatch: Color,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .width(114.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(AppColors.SurfaceCard)
-            .border(
-                width = if (selected) 1.8.dp else 0.7.dp,
-                color = if (selected) AppColors.Accent else AppColors.BorderSubtle,
-                shape = RoundedCornerShape(16.dp)
-            )
-            .clickable { onClick() }
-            .padding(10.dp)
-            .testTag("settings_theme_${preset.id}"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        // Miniature UI palette swatch card
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(bgSwatch)
-                .border(0.6.dp, textSwatch.copy(alpha = 0.14f), RoundedCornerShape(10.dp))
-                .padding(7.dp)
-        ) {
-            Column(
-                modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(0.68f)
-                        .height(10.dp)
-                        .clip(RoundedCornerShape(4.dp))
-                        .background(surfaceSwatch)
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(22.dp)
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(accentSwatch)
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(textSwatch.copy(alpha = 0.25f))
-                    )
-                }
-            }
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = preset.label,
-                color = AppColors.TextPrimary,
-                fontSize = 12.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(16.dp)
-                        .clip(CircleShape)
-                        .background(AppColors.Accent),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = AppIcons.Check,
-                        contentDescription = "Active theme",
-                        tint = Color.White,
-                        modifier = Modifier.size(10.dp)
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -595,16 +555,21 @@ private fun SubtitleControlsBody(style: PlayerSubtitleStyle) {
                             .size(28.dp)
                             .clip(CircleShape)
                             .background(Color(argb.toInt()))
-                            .border(
-                                width = if (isSelected) 2.5.dp else 1.dp,
-                                color = if (isSelected) AppColors.Accent else AppColors.BorderStrong,
-                                shape = CircleShape
-                            )
                             .clickable {
                                 SubtitlePrefsStore.update { it.copy(textColorArgb = argb) }
                             }
-                            .testTag("subtitle_color_${label.lowercase()}")
-                    )
+                            .testTag("subtitle_color_${label.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isSelected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = "$label selected",
+                                tint = Color(0xFF101114),
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -681,13 +646,8 @@ private fun SubtitleToggleChip(
 ) {
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(if (checked) AppColors.Accent.copy(alpha = 0.14f) else AppColors.SurfaceElevated)
-            .border(
-                width = 0.8.dp,
-                color = if (checked) AppColors.Accent else AppColors.BorderSubtle,
-                shape = RoundedCornerShape(12.dp)
-            )
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (checked) AppColors.Accent.copy(alpha = 0.16f) else AppColors.SurfaceElevated)
             .clickable { onToggle() }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -754,9 +714,8 @@ private fun SettingsGroupCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.SurfaceCard)
-                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(16.dp)),
+                .clip(RoundedCornerShape(12.dp))
+                .background(AppColors.SurfaceCard),
             content = content
         )
     }
@@ -870,12 +829,7 @@ private fun CacheBreakdownRow(
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(50))
-                .background(if (bytes > 0L) AppColors.SurfaceElevated else Color.Transparent)
-                .border(
-                    width = 0.6.dp,
-                    color = if (bytes > 0L) AppColors.Border else AppColors.BorderSubtle,
-                    shape = RoundedCornerShape(50)
-                )
+                .background(if (bytes > 0L) AppColors.SurfaceElevated else AppColors.Surface)
                 .padding(horizontal = 10.dp, vertical = 4.dp)
         ) {
             Text(

@@ -62,9 +62,8 @@ internal fun SourceAddInputBar(
             modifier = Modifier
                 .weight(1f)
                 .height(44.dp)
-                .clip(RoundedCornerShape(12.dp))
+                .clip(RoundedCornerShape(10.dp))
                 .background(AppColors.SurfaceCard)
-                .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(12.dp))
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -188,9 +187,8 @@ internal fun RepositoryFlatItem(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
     ) {
         Row(
             modifier = Modifier
@@ -503,9 +501,8 @@ internal fun InstalledExtensionFlatRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -614,9 +611,8 @@ internal fun StremioAddonFlatRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 5.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(AppColors.SurfaceCard)
-            .border(0.6.dp, AppColors.BorderSubtle, RoundedCornerShape(14.dp))
             .padding(horizontal = 14.dp, vertical = 13.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
