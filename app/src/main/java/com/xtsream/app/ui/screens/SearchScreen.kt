@@ -2,7 +2,6 @@ package com.xtsream.app.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -25,28 +24,45 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import com.xtsream.app.data.BlurSettingsStore
 import com.xtsream.app.data.WatchlistStore
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.EmptyNoProvidersView
 import com.xtsream.app.ui.components.ErrorStateView
 import com.xtsream.app.ui.components.FilterActionIcon
+import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.GridDisplayMode
 import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.M3LoadingView
 import com.xtsream.app.ui.components.MediaListRowCard
 import com.xtsream.app.ui.components.PosterCard
+import com.xtsream.app.ui.components.buildCoilRequest
+import com.xtsream.app.ui.components.glassBlurSource
+import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.app.ui.theme.LocalAppFontFamily
 import com.xtsream.app.viewmodel.SearchDubFilter
@@ -54,6 +70,7 @@ import com.xtsream.app.viewmodel.SearchFilters
 import com.xtsream.app.viewmodel.SearchViewModel
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
+import com.xtsream.provider.data.ProviderInfo
 import com.xtsream.provider.data.ProviderSearchGroup
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,18 +84,31 @@ fun SearchScreen(
     val state by searchViewModel.uiState.collectAsState()
     val loadedProviders by ProviderController.loadedProviders.collectAsState()
     val recentSearches by WatchlistStore.recentSearches.collectAsState()
+    val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
     val focusManager = LocalFocusManager.current
     val appFont = LocalAppFontFamily.current
+    val density = LocalDensity.current
 
     var showFilterSheet by remember { mutableStateOf(false) }
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    val headerHeightDp = with(density) { headerHeightPx.toDp() }.coerceAtLeast(116.dp)
+    val searchGlassState = rememberGlassBlurState()
 
-    // All currently loaded results across active search scope
-    val allLoadedItems = remember(state.globalGroups, state.singleProviderItems, state.selectedProviderKey) {
-        if (state.selectedProviderKey == null) state.globalGroups.flatMap { it.items }
+    val isSingleMode = state.selectedProviderKeys.size == 1
+
+    // Alphabetical provider circular badges with selected badges moved cleanly to the front
+    val orderedProviders = remember(loadedProviders, state.selectedProviderKeys) {
+        loadedProviders.sortedWith(
+            compareByDescending<ProviderInfo> { it.key in state.selectedProviderKeys }
+                .thenBy { it.shortDisplayName.lowercase() }
+        )
+    }
+
+    val allLoadedItems = remember(state.globalGroups, state.singleProviderItems, isSingleMode) {
+        if (!isSingleMode) state.globalGroups.flatMap { it.items }
         else state.singleProviderItems
     }
 
-    // Apply live filters (title match, type, rating, dub status) to both global and single-provider results
     val filteredGlobalGroups = remember(state.globalGroups, state.filters) {
         if (!state.filters.isActive) state.globalGroups
         else state.globalGroups.mapNotNull { grp ->
@@ -92,7 +122,6 @@ fun SearchScreen(
         else state.singleProviderItems.filter { state.filters.matches(it) }
     }
 
-    // Dynamic filters strictly derived from currently loaded search results (NO hardcoded defaults!)
     val availableTypes = remember(allLoadedItems) {
         allLoadedItems
             .mapNotNull { it.type.trim().takeIf { t -> t.isNotBlank() } }
@@ -110,435 +139,503 @@ fun SearchScreen(
     }
     val effectiveMode = if (!singleHasAnyTitles) GridDisplayMode.GRID_NO_TITLE else state.displayMode
 
-    val selectedProviderDisplayName = remember(state.selectedProviderKey, loadedProviders) {
-        state.selectedProviderKey?.let { key ->
-            loadedProviders.firstOrNull { it.key == key }?.shortDisplayName
+    val scopePlaceholder = remember(state.selectedProviderKeys, loadedProviders) {
+        when (state.selectedProviderKeys.size) {
+            0 -> "Search movies, series, anime..."
+            1 -> {
+                val name = loadedProviders.firstOrNull { it.key == state.selectedProviderKeys.first() }?.shortDisplayName
+                if (name != null) "Search in $name..." else "Search movies, series, anime..."
+            }
+            else -> "Search ${state.selectedProviderKeys.size} selected providers..."
         }
     }
 
-    Column(
+    if (loadedProviders.isEmpty()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppColors.Background)
+                .statusBarsPadding()
+        ) {
+            EmptyNoProvidersView(onOpenProviders = onOpenProviders)
+        }
+        return
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(AppColors.Background)
-            .statusBarsPadding()
     ) {
-        // Search Input Bar + Filter Trigger + Layout Toggle
-        Row(
+        // Scrollable Results Layer (recorded into searchGlassState with soft top & bottom DstIn fade)
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.SurfaceCard)
-                    .padding(horizontal = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = AppIcons.Search,
-                    contentDescription = null,
-                    tint = AppColors.TextMuted,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                BasicTextField(
-                    value = state.query,
-                    onValueChange = { searchViewModel.onQueryChange(it) },
-                    singleLine = true,
-                    textStyle = TextStyle(
-                        color = AppColors.TextPrimary,
-                        fontSize = 15.sp,
-                        fontFamily = appFont
-                    ),
-                    cursorBrush = SolidColor(AppColors.Primary),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            focusManager.clearFocus()
-                            searchViewModel.executeSearch()
-                        }
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("search_query_input"),
-                    decorationBox = { inner ->
-                        if (state.query.isEmpty()) {
-                            Text(
-                                text = if (selectedProviderDisplayName != null) {
-                                    "Search in $selectedProviderDisplayName..."
-                                } else {
-                                    "Search movies, series, anime..."
-                                },
-                                color = AppColors.TextMuted,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                .fillMaxSize()
+                .glassBlurSource(searchGlassState)
+                .background(AppColors.Background)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val h = size.height.coerceAtLeast(1f)
+                    val topEnd = ((headerHeightPx.toFloat() * 0.85f) / h).coerceIn(0.05f, 0.22f)
+                    val bottomStart = 0.88f
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                topEnd to Color.Black,
+                                bottomStart to Color.Black,
+                                1.0f to Color.Transparent
                             )
-                        }
-                        inner()
-                    }
-                )
-                if (state.query.isNotEmpty()) {
-                    IconButton(
-                        onClick = { searchViewModel.clearQuery() },
-                        modifier = Modifier
-                            .size(28.dp)
-                            .testTag("search_clear_query_button")
-                    ) {
-                        Icon(AppIcons.Close, "Clear", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-
-            if (loadedProviders.isNotEmpty() && canShowFilterButton) {
-                Spacer(modifier = Modifier.width(4.dp))
-                IconButton(
-                    onClick = { showFilterSheet = true },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("search_filter_button")
-                ) {
-                    FilterActionIcon(
-                        activeCount = state.filters.activeCount,
-                        tint = if (state.filters.isActive) AppColors.Gold else AppColors.TextPrimary,
-                        modifier = Modifier.size(22.dp)
+                        ),
+                        blendMode = BlendMode.DstIn
                     )
                 }
-            }
-
-            if (state.selectedProviderKey != null && state.hasSearched && singleHasAnyTitles) {
-                IconButton(
-                    onClick = { searchViewModel.toggleLayoutMode(allowListAndTitle = true) },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("search_layout_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = when (effectiveMode) {
-                            GridDisplayMode.GRID_NO_TITLE -> AppIcons.GridView
-                            GridDisplayMode.GRID_WITH_TITLE -> AppIcons.ViewAgenda
-                            GridDisplayMode.LIST_ROW -> AppIcons.ViewList
-                        },
-                        contentDescription = "Toggle layout",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
-            }
-        }
-
-        if (loadedProviders.isEmpty()) {
-            EmptyNoProvidersView(onOpenProviders = onOpenProviders)
-            return
-        }
-
-        // Sleek Underline Provider Scope Bar (NO raw count numbers cluttering "All" or providers!)
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(20.dp),
-            modifier = Modifier.fillMaxWidth()
         ) {
-            item(key = "scope_all") {
-                ProviderScopeTab(
-                    label = "All",
-                    selected = state.selectedProviderKey == null,
-                    onClick = { searchViewModel.selectProviderFilter(null) }
-                )
-            }
-            items(loadedProviders, key = { it.key }) { entry ->
-                ProviderScopeTab(
-                    label = entry.shortDisplayName,
-                    selected = state.selectedProviderKey == entry.key,
-                    onClick = { searchViewModel.selectProviderFilter(entry.key) }
-                )
-            }
-        }
-        Spacer(modifier = Modifier.height(4.dp))
-
-        // Active Filter Summary Bar (only shown when at least one filter is active)
-        ActiveFilterSummaryBar(
-            filters = state.filters,
-            onClearTitle = { searchViewModel.updateTitleFilter("") },
-            onClearType = { searchViewModel.updateTypeFilter(null) },
-            onClearRating = { searchViewModel.updateRatingFilter(null) },
-            onClearDub = { searchViewModel.updateDubFilter(SearchDubFilter.All) },
-            onReset = { searchViewModel.resetFilters() }
-        )
-
-        when {
-            !state.hasSearched -> {
-                if (state.selectedProviderKey == null && state.tmdbSuggestions.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp)) {
-                        itemsIndexed(state.tmdbSuggestions, key = { idx, it -> "${idx}_${it.mediaType}_${it.title}_${it.year}" }) { _, suggestion ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        searchViewModel.executeSearch(suggestion.title)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = AppIcons.Search,
-                                    contentDescription = null,
-                                    tint = AppColors.TextMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = suggestion.title,
-                                        color = AppColors.TextPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val sub = listOfNotNull(
-                                        if (suggestion.mediaType == "tv") "Series" else "Movie",
-                                        suggestion.year
-                                    ).joinToString(" • ")
-                                    Text(
-                                        text = sub,
-                                        color = AppColors.TextMuted,
-                                        fontSize = 11.sp
-                                    )
-                                }
+            when {
+                !state.hasSearched -> {
+                    if (state.quickSuggestions.isNotEmpty() && isSingleMode) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = headerHeightDp + 6.dp, bottom = 104.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(state.quickSuggestions, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, suggestion ->
+                                MediaListRowCard(item = suggestion, onClick = { onMediaClick(suggestion, null) })
                             }
                         }
-                    }
-                } else if (state.selectedProviderKey != null && state.quickSuggestions.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(top = 6.dp, bottom = 104.dp)) {
-                        itemsIndexed(state.quickSuggestions, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, suggestion ->
-                            MediaListRowCard(item = suggestion, onClick = { onMediaClick(suggestion, null) })
-                        }
-                    }
-                } else if (recentSearches.isNotEmpty()) {
-                    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)) {
-                        item {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Recent",
-                                    color = AppColors.TextMuted,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    text = "Clear",
-                                    color = AppColors.TextSecondary,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.clickable {
-                                        WatchlistStore.clearRecentSearches()
-                                        AppToastManager.showSuccess("Search history cleared")
-                                    }
-                                )
-                            }
-                        }
-                        items(recentSearches, key = { it }) { recent ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        focusManager.clearFocus()
-                                        searchViewModel.executeSearch(recent)
-                                    }
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(AppIcons.History, null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(14.dp))
-                                Text(
-                                    text = recent,
-                                    color = AppColors.TextPrimary,
-                                    fontSize = 15.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                IconButton(
-                                    onClick = { WatchlistStore.removeRecentSearch(recent) },
-                                    modifier = Modifier.size(28.dp)
-                                ) {
-                                    Icon(AppIcons.Close, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(AppIcons.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(42.dp))
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = if (selectedProviderDisplayName != null) {
-                                    "Search in $selectedProviderDisplayName"
-                                } else {
-                                    "Search across installed providers"
-                                },
-                                color = AppColors.TextSecondary,
-                                fontSize = 14.sp
-                            )
-                        }
-                    }
-                }
-            }
-
-            state.isSearching && state.globalGroups.isEmpty() && state.singleProviderItems.isEmpty() -> {
-                M3LoadingView()
-            }
-
-            state.errorMessage != null && state.globalGroups.isEmpty() && state.singleProviderItems.isEmpty() -> {
-                ErrorStateView(
-                    message = state.errorMessage!!,
-                    onRetry = { searchViewModel.executeSearch() }
-                )
-            }
-
-            state.selectedProviderKey == null -> {
-                if (filteredGlobalGroups.isEmpty() && !state.isSearching && state.filters.isActive) {
-                    NoFilterMatchesView(onReset = { searchViewModel.resetFilters() })
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(top = 16.dp, bottom = 104.dp),
-                        verticalArrangement = Arrangement.spacedBy(22.dp)
-                    ) {
-                        if (state.isSearching) {
-                            item(key = "searching_banner") {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    M3InlineSpinner(size = 18.dp)
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Searching providers...", color = AppColors.TextSecondary, fontSize = 12.sp)
-                                }
-                            }
-                        }
-
-                        items(filteredGlobalGroups, key = { it.providerKey }) { group ->
-                            Column(modifier = Modifier.fillMaxWidth()) {
+                    } else if (state.tmdbSuggestions.isNotEmpty()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = headerHeightDp + 6.dp, bottom = 104.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(state.tmdbSuggestions, key = { idx, it -> "${idx}_${it.mediaType}_${it.title}_${it.year}" }) { _, suggestion ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clickable { onSeeAllGroup(group, state.query) }
-                                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            searchViewModel.executeSearch(suggestion.title)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text(
-                                        text = group.displayName,
-                                        color = AppColors.TextPrimary,
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.weight(1f)
-                                    )
                                     Icon(
-                                        AppIcons.ChevronRight,
-                                        null,
-                                        tint = AppColors.TextSecondary,
-                                        modifier = Modifier.size(19.dp)
+                                        imageVector = AppIcons.Search,
+                                        contentDescription = null,
+                                        tint = AppColors.TextMuted,
+                                        modifier = Modifier.size(18.dp)
                                     )
-                                }
-                                Spacer(modifier = Modifier.height(8.dp))
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    itemsIndexed(group.items, key = { idx, it -> "${idx}_${group.providerKey}_${it.url}" }) { _, item ->
-                                        PosterCard(
-                                            item = item,
-                                            modifier = Modifier.width(116.dp),
-                                            onClick = { bounds -> onMediaClick(item, bounds) }
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = suggestion.title,
+                                            color = AppColors.TextPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val sub = listOfNotNull(
+                                            if (suggestion.mediaType == "tv") "Series" else "Movie",
+                                            suggestion.year
+                                        ).joinToString(" • ")
+                                        Text(
+                                            text = sub,
+                                            color = AppColors.TextMuted,
+                                            fontSize = 11.sp
                                         )
                                     }
                                 }
                             }
                         }
+                    } else if (recentSearches.isNotEmpty()) {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = headerHeightDp + 8.dp, bottom = 104.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Recent",
+                                        color = AppColors.TextMuted,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "Clear",
+                                        color = AppColors.TextSecondary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.clickable {
+                                            WatchlistStore.clearRecentSearches()
+                                            AppToastManager.showSuccess("Search history cleared")
+                                        }
+                                    )
+                                }
+                            }
+                            items(recentSearches, key = { it }) { recent ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            searchViewModel.executeSearch(recent)
+                                        }
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(AppIcons.History, null, tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Text(
+                                        text = recent,
+                                        color = AppColors.TextPrimary,
+                                        fontSize = 15.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    IconButton(
+                                        onClick = { WatchlistStore.removeRecentSearch(recent) },
+                                        modifier = Modifier.size(28.dp)
+                                    ) {
+                                        Icon(AppIcons.Close, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(top = headerHeightDp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Icon(AppIcons.Search, null, tint = AppColors.TextMuted, modifier = Modifier.size(42.dp))
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = if (isSingleMode) {
+                                        val singleName = loadedProviders.firstOrNull {
+                                            it.key == state.selectedProviderKeys.first()
+                                        }?.shortDisplayName
+                                        "Search in ${singleName ?: "provider"}"
+                                    } else if (state.selectedProviderKeys.size > 1) {
+                                        "Search ${state.selectedProviderKeys.size} selected providers"
+                                    } else {
+                                        "Search across installed providers"
+                                    },
+                                    color = AppColors.TextSecondary,
+                                    fontSize = 14.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                state.isSearching && state.globalGroups.isEmpty() && state.singleProviderItems.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                        M3LoadingView()
+                    }
+                }
+
+                state.errorMessage != null && state.globalGroups.isEmpty() && state.singleProviderItems.isEmpty() -> {
+                    Box(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                        ErrorStateView(
+                            message = state.errorMessage!!,
+                            onRetry = { searchViewModel.executeSearch() }
+                        )
+                    }
+                }
+
+                !isSingleMode -> {
+                    if (filteredGlobalGroups.isEmpty() && !state.isSearching && state.filters.isActive) {
+                        Box(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                            NoFilterMatchesView(onReset = { searchViewModel.resetFilters() })
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(top = headerHeightDp + 12.dp, bottom = 104.dp),
+                            verticalArrangement = Arrangement.spacedBy(22.dp)
+                        ) {
+                            if (state.isSearching) {
+                                item(key = "searching_banner") {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        M3InlineSpinner(size = 18.dp)
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Searching providers...", color = AppColors.TextSecondary, fontSize = 12.sp)
+                                    }
+                                }
+                            }
+
+                            items(filteredGlobalGroups, key = { it.providerKey }) { group ->
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { onSeeAllGroup(group, state.query) }
+                                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = group.displayName,
+                                            color = AppColors.TextPrimary,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Icon(
+                                            AppIcons.ChevronRight,
+                                            null,
+                                            tint = AppColors.TextSecondary,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        itemsIndexed(group.items, key = { idx, it -> "${idx}_${group.providerKey}_${it.url}" }) { _, item ->
+                                            PosterCard(
+                                                item = item,
+                                                modifier = Modifier.width(116.dp),
+                                                onClick = { bounds -> onMediaClick(item, bounds) }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                else -> {
+                    if (filteredSingleItems.isEmpty() && !state.isSearching && state.filters.isActive) {
+                        Box(modifier = Modifier.fillMaxSize().padding(top = headerHeightDp)) {
+                            NoFilterMatchesView(onReset = { searchViewModel.resetFilters() })
+                        }
+                    } else if (effectiveMode == GridDisplayMode.GRID_NO_TITLE || effectiveMode == GridDisplayMode.GRID_WITH_TITLE) {
+                        val gridState = rememberLazyGridState()
+                        val shouldLoadMore by remember {
+                            derivedStateOf {
+                                val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                gridState.layoutInfo.totalItemsCount > 0 && last >= gridState.layoutInfo.totalItemsCount - 4
+                            }
+                        }
+                        LaunchedEffect(shouldLoadMore) {
+                            if (shouldLoadMore) searchViewModel.loadMoreSingleProvider()
+                        }
+
+                        LazyVerticalGrid(
+                            state = gridState,
+                            columns = GridCells.Fixed(3),
+                            contentPadding = PaddingValues(start = 16.dp, top = headerHeightDp + 12.dp, end = 16.dp, bottom = 104.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            gridItemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
+                                PosterCard(
+                                    item = item,
+                                    showTitle = effectiveMode == GridDisplayMode.GRID_WITH_TITLE,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onClick = { bounds -> onMediaClick(item, bounds) }
+                                )
+                            }
+                            if (state.isLoadingMore) {
+                                item(span = { GridItemSpan(3) }) {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                        M3InlineSpinner(size = 26.dp)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        val listState = rememberLazyListState()
+                        val shouldLoadMore by remember {
+                            derivedStateOf {
+                                val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                listState.layoutInfo.totalItemsCount > 0 && last >= listState.layoutInfo.totalItemsCount - 3
+                            }
+                        }
+                        LaunchedEffect(shouldLoadMore) {
+                            if (shouldLoadMore) searchViewModel.loadMoreSingleProvider()
+                        }
+
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(top = headerHeightDp + 8.dp, bottom = 104.dp),
+                            modifier = Modifier.fillMaxSize()
+                        ) {
+                            itemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
+                                MediaListRowCard(item = item, onClick = { onMediaClick(item, null) })
+                            }
+                            if (state.isLoadingMore) {
+                                item {
+                                    Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                                        M3InlineSpinner(size = 26.dp)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
+        }
 
-            else -> {
-                if (filteredSingleItems.isEmpty() && !state.isSearching && state.filters.isActive) {
-                    NoFilterMatchesView(onReset = { searchViewModel.resetFilters() })
-                } else if (effectiveMode == GridDisplayMode.GRID_NO_TITLE || effectiveMode == GridDisplayMode.GRID_WITH_TITLE) {
-                    val gridState = rememberLazyGridState()
-                    val shouldLoadMore by remember {
-                        derivedStateOf {
-                            val last = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            gridState.layoutInfo.totalItemsCount > 0 && last >= gridState.layoutInfo.totalItemsCount - 4
+        // Frosted Top Search Header + Alphabetical Circular Provider Badges
+        GlassBackdropBox(
+            glassState = searchGlassState,
+            blurRadiusDp = blurRadius,
+            tintColor = AppColors.NavBarBg.copy(alpha = 0.72f),
+            borderColor = null,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { headerHeightPx = it.height }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(AppColors.SurfaceCard.copy(alpha = 0.85f))
+                            .padding(horizontal = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = AppIcons.Search,
+                            contentDescription = null,
+                            tint = AppColors.TextMuted,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        BasicTextField(
+                            value = state.query,
+                            onValueChange = { searchViewModel.onQueryChange(it) },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                color = AppColors.TextPrimary,
+                                fontSize = 15.sp,
+                                fontFamily = appFont
+                            ),
+                            cursorBrush = SolidColor(AppColors.Primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    focusManager.clearFocus()
+                                    searchViewModel.executeSearch()
+                                }
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("search_query_input"),
+                            decorationBox = { inner ->
+                                if (state.query.isEmpty()) {
+                                    Text(
+                                        text = scopePlaceholder,
+                                        color = AppColors.TextMuted,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                inner()
+                            }
+                        )
+                        if (state.query.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchViewModel.clearQuery() },
+                                modifier = Modifier
+                                    .size(28.dp)
+                                    .testTag("search_clear_query_button")
+                            ) {
+                                Icon(AppIcons.Close, "Clear", tint = AppColors.TextSecondary, modifier = Modifier.size(18.dp))
+                            }
                         }
                     }
-                    LaunchedEffect(shouldLoadMore) {
-                        if (shouldLoadMore) searchViewModel.loadMoreSingleProvider()
-                    }
 
-                    LazyVerticalGrid(
-                        state = gridState,
-                        columns = GridCells.Fixed(3),
-                        contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        gridItemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
-                            PosterCard(
-                                item = item,
-                                showTitle = effectiveMode == GridDisplayMode.GRID_WITH_TITLE,
-                                modifier = Modifier.fillMaxWidth(),
-                                onClick = { bounds -> onMediaClick(item, bounds) }
+                    if (canShowFilterButton) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        IconButton(
+                            onClick = { showFilterSheet = true },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("search_filter_button")
+                        ) {
+                            FilterActionIcon(
+                                activeCount = state.filters.activeCount,
+                                tint = if (state.filters.isActive) AppColors.Gold else AppColors.TextPrimary,
+                                modifier = Modifier.size(22.dp)
                             )
                         }
-                        if (state.isLoadingMore) {
-                            item(span = { GridItemSpan(3) }) {
-                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    M3InlineSpinner(size = 26.dp)
-                                }
-                            }
-                        }
-                    }
-                } else {
-                    val listState = rememberLazyListState()
-                    val shouldLoadMore by remember {
-                        derivedStateOf {
-                            val last = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-                            listState.layoutInfo.totalItemsCount > 0 && last >= listState.layoutInfo.totalItemsCount - 3
-                        }
-                    }
-                    LaunchedEffect(shouldLoadMore) {
-                        if (shouldLoadMore) searchViewModel.loadMoreSingleProvider()
                     }
 
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp),
-                        modifier = Modifier.fillMaxSize()
-                    ) {
-                        itemsIndexed(filteredSingleItems, key = { idx, it -> "${idx}_${it.apiKey}_${it.url}" }) { _, item ->
-                            MediaListRowCard(item = item, onClick = { onMediaClick(item, null) })
-                        }
-                        if (state.isLoadingMore) {
-                            item {
-                                Box(modifier = Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                                    M3InlineSpinner(size = 26.dp)
-                                }
-                            }
+                    if (isSingleMode && state.hasSearched && singleHasAnyTitles) {
+                        IconButton(
+                            onClick = { searchViewModel.toggleLayoutMode(allowListAndTitle = true) },
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("search_layout_toggle_button")
+                        ) {
+                            Icon(
+                                imageVector = when (effectiveMode) {
+                                    GridDisplayMode.GRID_NO_TITLE -> AppIcons.GridView
+                                    GridDisplayMode.GRID_WITH_TITLE -> AppIcons.ViewAgenda
+                                    GridDisplayMode.LIST_ROW -> AppIcons.ViewList
+                                },
+                                contentDescription = "Toggle layout",
+                                tint = AppColors.Primary,
+                                modifier = Modifier.size(21.dp)
+                            )
                         }
                     }
                 }
+
+                // Alphabetical Circular Provider Badges (multi-select toggle; none selected by default)
+                LazyRow(
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 2.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(orderedProviders, key = { it.key }) { entry ->
+                        ProviderCircularScopeBadge(
+                            provider = entry,
+                            selected = entry.key in state.selectedProviderKeys,
+                            onClick = { searchViewModel.toggleProviderFilter(entry.key) }
+                        )
+                    }
+                }
+
+                ActiveFilterSummaryBar(
+                    filters = state.filters,
+                    onClearTitle = { searchViewModel.updateTitleFilter("") },
+                    onClearType = { searchViewModel.updateTypeFilter(null) },
+                    onClearRating = { searchViewModel.updateRatingFilter(null) },
+                    onClearDub = { searchViewModel.updateDubFilter(SearchDubFilter.All) },
+                    onReset = { searchViewModel.resetFilters() }
+                )
             }
         }
     }
@@ -560,31 +657,66 @@ fun SearchScreen(
 }
 
 @Composable
-private fun ProviderScopeTab(
-    label: String,
+private fun ProviderCircularScopeBadge(
+    provider: ProviderInfo,
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val context = LocalContext.current
+    var imageLoaded by remember(provider.iconUrl) { mutableStateOf(false) }
+    val monogram = remember(provider.shortDisplayName) {
+        val parts = provider.shortDisplayName.trim().split(' ', '-', '_').filter { it.isNotBlank() }
+        when {
+            parts.size >= 2 -> "${parts[0].first().uppercaseChar()}${parts[1].first().uppercaseChar()}"
+            parts.size == 1 -> parts[0].take(2).uppercase()
+            else -> "PR"
+        }
+    }
+
     Column(
         modifier = Modifier
+            .width(56.dp)
             .clickable { onClick() }
-            .padding(top = 2.dp),
+            .testTag("search_provider_badge_${provider.key}"),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Text(
-            text = label,
-            color = if (selected) AppColors.Primary else AppColors.TextMuted,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 1,
-            modifier = Modifier.padding(vertical = 9.dp)
-        )
         Box(
             modifier = Modifier
-                .width(if (selected) 28.dp else 0.dp)
-                .height(2.5.dp)
+                .size(44.dp)
                 .clip(CircleShape)
-                .background(if (selected) AppColors.Primary else Color.Transparent)
+                .background(if (selected) AppColors.Primary else AppColors.SurfaceCard),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!provider.iconUrl.isNullOrBlank()) {
+                AsyncImage(
+                    model = buildCoilRequest(context, provider.iconUrl),
+                    contentDescription = provider.shortDisplayName,
+                    contentScale = ContentScale.Crop,
+                    onState = { st -> imageLoaded = st is AsyncImagePainter.State.Success },
+                    modifier = Modifier
+                        .size(if (selected) 36.dp else 44.dp)
+                        .clip(CircleShape)
+                )
+            }
+            if (provider.iconUrl.isNullOrBlank() || !imageLoaded) {
+                Text(
+                    text = monogram,
+                    color = if (selected) AppColors.OnPrimary else AppColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = provider.shortDisplayName,
+            color = if (selected) AppColors.Primary else AppColors.TextSecondary,
+            fontSize = 10.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -603,9 +735,7 @@ fun ActiveFilterSummaryBar(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(AppColors.Surface)
+            modifier = Modifier.fillMaxWidth()
         ) {
             if (filters.titleContains.isNotBlank()) {
                 item(key = "af_name") {
@@ -695,11 +825,15 @@ fun NoFilterMatchesView(onReset: () -> Unit) {
                 fontSize = 14.sp
             )
             Spacer(modifier = Modifier.height(14.dp))
-            OutlinedButton(
+            Button(
                 onClick = onReset,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppColors.SurfaceCard,
+                    contentColor = AppColors.TextPrimary
+                ),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("Reset Filters", color = AppColors.TextPrimary)
+                Text("Reset Filters", fontWeight = FontWeight.SemiBold)
             }
         }
     }
@@ -750,7 +884,6 @@ fun SearchFilterBottomSheet(
                 }
             }
 
-            // 1. Title / Name contains filter
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = "TITLE CONTAINS",
@@ -798,7 +931,6 @@ fun SearchFilterBottomSheet(
                 }
             }
 
-            // 2. Dynamic Type Filter (strictly derived from loaded results)
             if (availableTypes.isNotEmpty() || filters.selectedType != null) {
                 val displayTypes = remember(availableTypes, filters.selectedType) {
                     (availableTypes + listOfNotNull(filters.selectedType)).distinct()
@@ -830,7 +962,6 @@ fun SearchFilterBottomSheet(
                 }
             }
 
-            // 3. Dynamic Rating Filter (only shown when results contain ratings; never hides unrated items)
             if (hasAnyRating || filters.minRating != null) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
@@ -878,7 +1009,6 @@ fun SearchFilterBottomSheet(
                 }
             }
 
-            // 4. Dynamic Sub/Dub Filter (only shown when results contain sub/dub info; never hides untagged items)
             if (hasAnySubDub || filters.dubFilter != SearchDubFilter.All) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(

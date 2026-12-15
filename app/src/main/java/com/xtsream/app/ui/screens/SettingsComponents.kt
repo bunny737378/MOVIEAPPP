@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
@@ -40,7 +41,9 @@ import androidx.compose.ui.unit.sp
 import com.xtsream.app.R
 import com.xtsream.app.data.SubtitlePrefsStore
 import com.xtsream.app.ui.components.AppIcons
+import com.xtsream.app.ui.components.JoinedPillClusterSelector
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.app.ui.theme.LocalAppFontFamily
 import com.xtsream.player.model.PlayerSubtitleStyle
 import kotlin.math.PI
 import kotlin.math.cos
@@ -273,11 +276,10 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
     val density = dm.density.coerceAtLeast(1f)
 
     val landscapeAspect = (longestPx / shortestPx).coerceIn(1.33f, 2.45f)
-    val portraitAspect = (shortestPx / longestPx).coerceIn(0.38f, 0.85f)
     val landscapeScreenWidthDp = (longestPx / density).coerceAtLeast(360f)
-    val portraitScreenWidthDp = (shortestPx / density).coerceAtLeast(240f)
+    val portraitPlayerWidthDp = (shortestPx / density).coerceAtLeast(280f)
 
-    var positionEditMode by remember { mutableIntStateOf(0) } // 0 = Landscape, 1 = Portrait
+    var positionEditMode by remember { mutableIntStateOf(0) } // 0 = Landscape, 1 = Small 16:9
 
     Column(
         modifier = Modifier
@@ -287,7 +289,7 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. Landscape Preview on top (real phone landscape aspect ratio + artwork background)
+        // 1. Landscape Preview on top
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -321,14 +323,14 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                 SubtitlePreviewCaption(
                     style = style,
                     scale = scale,
-                    bottomOffsetDp = style.landscapeBottomDp,
-                    horizontalOffsetDp = style.landscapeHorizontalOffsetDp,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    fontSizeSp = style.landscapeFontSizeSp,
+                    horizontalBias = style.landscapeHorizontalBias,
+                    verticalBias = style.landscapeVerticalBias
                 )
             }
         }
 
-        // 2. Portrait Preview below (real phone portrait aspect ratio + artwork background)
+        // 2. Small 16:9 Screen Preview (embedded portrait player)
         Column(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
@@ -340,13 +342,13 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Portrait Screen Preview",
+                    text = "Small 16:9 Screen Preview",
                     color = AppColors.TextSecondary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Text(
-                    text = "${shortestPx.toInt()}×${longestPx.toInt()}",
+                    text = "16:9",
                     color = AppColors.TextMuted,
                     fontSize = 11.sp
                 )
@@ -354,27 +356,27 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
 
             BoxWithConstraints(
                 modifier = Modifier
-                    .widthIn(max = 172.dp)
-                    .fillMaxWidth(0.52f)
-                    .aspectRatio(portraitAspect)
+                    .widthIn(max = 268.dp)
+                    .fillMaxWidth(0.78f)
+                    .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(14.dp))
                     .background(Color.Black)
                     .clipToBounds()
                     .testTag("subtitle_preview_portrait")
             ) {
-                val pScale = (maxWidth.value / portraitScreenWidthDp).coerceIn(0.28f, 1.0f)
+                val pScale = (maxWidth.value / portraitPlayerWidthDp).coerceIn(0.32f, 1.0f)
                 SubtitlePreviewBackdrop()
                 SubtitlePreviewCaption(
                     style = style,
                     scale = pScale,
-                    bottomOffsetDp = style.portraitBottomDp,
-                    horizontalOffsetDp = style.portraitHorizontalOffsetDp,
-                    modifier = Modifier.align(Alignment.BottomCenter)
+                    fontSizeSp = style.portraitFontSizeSp,
+                    horizontalBias = style.portraitHorizontalBias,
+                    verticalBias = style.portraitVerticalBias
                 )
             }
         }
 
-        // 3. Separate Up/Down & Left/Right Offset Controls per orientation
+        // 3. Per-Orientation Position & Size Controls
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -383,51 +385,17 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = "Position Offsets",
-                    color = AppColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AppColors.SurfaceCard)
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf("Landscape", "Portrait").forEachIndexed { idx, label ->
-                        val active = positionEditMode == idx
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) AppColors.Primary else Color.Transparent)
-                                .clickable { positionEditMode = idx }
-                                .padding(horizontal = 10.dp, vertical = 4.dp)
-                                .testTag("subtitle_pos_mode_${label.lowercase()}")
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (active) AppColors.OnPrimary else AppColors.TextSecondary,
-                                fontSize = 11.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
+            JoinedPillClusterSelector(
+                labels = listOf("Landscape", "Small 16:9"),
+                selectedIndex = positionEditMode,
+                onSelect = { positionEditMode = it },
+                height = 34.dp
+            )
 
-            val currentVertical = if (positionEditMode == 0) style.landscapeBottomDp else style.portraitBottomDp
-            val currentHorizontal = if (positionEditMode == 0) {
-                style.landscapeHorizontalOffsetDp
-            } else {
-                style.portraitHorizontalOffsetDp
-            }
+            val isLandscape = positionEditMode == 0
+            val currentSize = if (isLandscape) style.landscapeFontSizeSp else style.portraitFontSizeSp
+            val currentVertical = if (isLandscape) style.landscapeVerticalBias else style.portraitVerticalBias
+            val currentHorizontal = if (isLandscape) style.landscapeHorizontalBias else style.portraitHorizontalBias
 
             Column {
                 Row(
@@ -435,27 +403,27 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (positionEditMode == 0) "Landscape Up / Down" else "Portrait Up / Down",
+                        text = if (isLandscape) "Landscape Font Size" else "Small 16:9 Font Size",
                         color = AppColors.TextPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "${currentVertical.roundToInt()} dp",
+                        text = "${currentSize.roundToInt()} sp",
                         color = AppColors.Accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Slider(
-                    value = currentVertical,
+                    value = currentSize,
                     onValueChange = { next ->
                         SubtitlePrefsStore.update {
-                            if (positionEditMode == 0) it.copy(landscapeBottomDp = next)
-                            else it.copy(portraitBottomDp = next)
+                            if (isLandscape) it.copy(landscapeFontSizeSp = next)
+                            else it.copy(portraitFontSizeSp = next)
                         }
                     },
-                    valueRange = 4f..64f,
+                    valueRange = 10f..36f,
                     colors = SliderDefaults.colors(
                         thumbColor = AppColors.Accent,
                         activeTrackColor = AppColors.Accent,
@@ -470,15 +438,57 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text(
-                        text = if (positionEditMode == 0) "Landscape Left / Right" else "Portrait Left / Right",
+                        text = if (isLandscape) "Landscape Up / Down" else "Small 16:9 Up / Down",
                         color = AppColors.TextPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold
                     )
+                    val vPct = ((currentVertical + 1f) * 50f).roundToInt()
+                    val vLabel = when {
+                        vPct <= 10 -> "Top ($vPct%)"
+                        vPct >= 90 -> "Bottom ($vPct%)"
+                        else -> "$vPct% Down"
+                    }
+                    Text(
+                        text = vLabel,
+                        color = AppColors.Accent,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+                Slider(
+                    value = currentVertical,
+                    onValueChange = { next ->
+                        SubtitlePrefsStore.update {
+                            if (isLandscape) it.copy(landscapeVerticalBias = next)
+                            else it.copy(portraitVerticalBias = next)
+                        }
+                    },
+                    valueRange = -1f..1f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = AppColors.Accent,
+                        activeTrackColor = AppColors.Accent,
+                        inactiveTrackColor = AppColors.BorderStrong
+                    )
+                )
+            }
+
+            Column {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = if (isLandscape) "Landscape Left / Right" else "Small 16:9 Left / Right",
+                        color = AppColors.TextPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val hPct = (currentHorizontal * 100f).roundToInt()
                     val dirText = when {
-                        currentHorizontal.roundToInt() == 0 -> "Center"
-                        currentHorizontal > 0f -> "+${currentHorizontal.roundToInt()} dp Right"
-                        else -> "${currentHorizontal.roundToInt()} dp Left"
+                        hPct == 0 -> "Center"
+                        hPct > 0 -> "+$hPct% Right"
+                        else -> "$hPct% Left"
                     }
                     Text(
                         text = dirText,
@@ -491,11 +501,11 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
                     value = currentHorizontal,
                     onValueChange = { next ->
                         SubtitlePrefsStore.update {
-                            if (positionEditMode == 0) it.copy(landscapeHorizontalOffsetDp = next)
-                            else it.copy(portraitHorizontalOffsetDp = next)
+                            if (isLandscape) it.copy(landscapeHorizontalBias = next)
+                            else it.copy(portraitHorizontalBias = next)
                         }
                     },
-                    valueRange = -48f..48f,
+                    valueRange = -1f..1f,
                     colors = SliderDefaults.colors(
                         thumbColor = AppColors.Accent,
                         activeTrackColor = AppColors.Accent,
@@ -506,26 +516,6 @@ internal fun DualSubtitlePreviewCard(style: PlayerSubtitleStyle) {
         }
 
         // 4. Shared Subtitle Appearance Controls
-        Column {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("Font Size", color = AppColors.TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                Text("${style.fontSizeSp.roundToInt()} sp", color = AppColors.Accent, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
-            }
-            Slider(
-                value = style.fontSizeSp,
-                onValueChange = { next -> SubtitlePrefsStore.update { it.copy(fontSizeSp = next) } },
-                valueRange = 12f..28f,
-                colors = SliderDefaults.colors(
-                    thumbColor = AppColors.Accent,
-                    activeTrackColor = AppColors.Accent,
-                    inactiveTrackColor = AppColors.BorderStrong
-                )
-            )
-        }
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -628,44 +618,57 @@ private fun SubtitlePreviewBackdrop() {
 private fun SubtitlePreviewCaption(
     style: PlayerSubtitleStyle,
     scale: Float,
-    bottomOffsetDp: Float,
-    horizontalOffsetDp: Float,
-    modifier: Modifier = Modifier
+    fontSizeSp: Float,
+    horizontalBias: Float,
+    verticalBias: Float
 ) {
+    val appFont = LocalAppFontFamily.current
     val bgRgb = (style.backgroundColorArgb.toInt() and 0x00FFFFFF)
     val boxBg = Color(bgRgb).copy(alpha = style.backgroundAlpha.coerceIn(0f, 0.90f))
-    val scaledBottom = (bottomOffsetDp * scale).coerceAtLeast(3f)
-    val scaledHoriz = horizontalOffsetDp * scale
-    val scaledFont = (style.fontSizeSp * scale).coerceIn(7f, 24f)
+    val scaledFont = (fontSizeSp * scale).coerceIn(6.5f, 26f)
 
     Box(
-        modifier = modifier
-            .padding(start = 10.dp, end = 10.dp, bottom = scaledBottom.dp)
-            .offset(x = scaledHoriz.dp)
-            .then(
-                if (style.backgroundAlpha > 0.02f) {
-                    Modifier
-                        .background(boxBg, RoundedCornerShape((5f * scale).coerceAtLeast(3f).dp))
-                        .padding(
-                            horizontal = (10f * scale).coerceAtLeast(5f).dp,
-                            vertical = (4f * scale).coerceAtLeast(2f).dp
-                        )
-                } else Modifier
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(
+                horizontal = (10f * scale).coerceAtLeast(4f).dp,
+                vertical = (8f * scale).coerceAtLeast(3f).dp
             )
     ) {
-        Text(
-            text = "This is how subtitles look on screen",
-            style = TextStyle(
-                color = Color(style.textColorArgb.toInt()),
-                fontSize = scaledFont.sp,
-                fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                shadow = if (style.edgeShadow) {
-                    Shadow(color = Color.Black, blurRadius = (5f * scale).coerceAtLeast(2f))
-                } else null
-            ),
-            maxLines = 2
-        )
+        Box(
+            modifier = Modifier
+                .align(
+                    BiasAlignment(
+                        horizontalBias = horizontalBias.coerceIn(-1f, 1f),
+                        verticalBias = verticalBias.coerceIn(-1f, 1f)
+                    )
+                )
+                .then(
+                    if (style.backgroundAlpha > 0.02f) {
+                        Modifier
+                            .background(boxBg, RoundedCornerShape((5f * scale).coerceAtLeast(3f).dp))
+                            .padding(
+                                horizontal = (10f * scale).coerceAtLeast(5f).dp,
+                                vertical = (4f * scale).coerceAtLeast(2f).dp
+                            )
+                    } else Modifier
+                )
+        ) {
+            Text(
+                text = "This is how subtitles look on screen",
+                style = TextStyle(
+                    color = Color(style.textColorArgb.toInt()),
+                    fontFamily = appFont,
+                    fontSize = scaledFont.sp,
+                    fontWeight = if (style.bold) FontWeight.Bold else FontWeight.Medium,
+                    textAlign = TextAlign.Center,
+                    shadow = if (style.edgeShadow) {
+                        Shadow(color = Color.Black, blurRadius = (5f * scale).coerceAtLeast(2f))
+                    } else null
+                ),
+                maxLines = 2
+            )
+        }
     }
 }
 

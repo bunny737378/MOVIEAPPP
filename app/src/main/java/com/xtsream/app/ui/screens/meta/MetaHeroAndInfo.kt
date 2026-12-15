@@ -197,7 +197,7 @@ internal fun MetaUnavailableBannerOverlay(
                             )
                         } else {
                             Icon(
-                                imageVector = AppIcons.Movie,
+                                imageVector = AppIcons.mediaTypeIcon(meta.typeLabel),
                                 contentDescription = null,
                                 tint = AppColors.TextMuted,
                                 modifier = Modifier.size(22.dp)
@@ -357,7 +357,7 @@ internal fun MetaTitleAndActions(
         ) {
             if (!hasEpisodes && (meta.isMovieLike || !meta.movieDataUrl.isNullOrBlank())) {
                 MetaCurvedActionButton(
-                    icon = AppIcons.Play,
+                    icon = AppIcons.mediaTypeIcon(meta.typeLabel),
                     label = "Servers",
                     filled = true,
                     tag = "meta_action_servers_button",

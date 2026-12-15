@@ -1,9 +1,13 @@
 package com.xtsream.app.viewmodel
 
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.xtsream.app.data.WatchlistStore
+import com.xtsream.app.download.DownloadItem
+import com.xtsream.app.download.DownloadStatus
+import com.xtsream.player.model.PlaybackSource
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.MetaEpisodeItem
@@ -19,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
 data class MetaUiState(
@@ -39,7 +44,8 @@ data class StreamSheetState(
     val selectedServer: StreamServerItem? = null,
     val subtitles: List<SubtitleTrackItem> = emptyList(),
     val subtitleCount: Int = 0,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val offlineSource: PlaybackSource? = null
 )
 
 class MetaViewModel : ViewModel() {
@@ -60,6 +66,7 @@ class MetaViewModel : ViewModel() {
     private var lastRequestedItem: MediaCardItem? = null
     private var lastStreamTargetMeta: MetaUiData? = null
     private var lastStreamTargetEpisode: MetaEpisodeItem? = null
+    private var lastStreamTargetDownload: DownloadItem? = null
     @Volatile
     private var userPickedServer: Boolean = false
     private val requestCounter = AtomicLong(0L)
@@ -123,7 +130,12 @@ class MetaViewModel : ViewModel() {
         }
     }
 
-    fun openStreamsForEpisode(meta: MetaUiData, episode: MetaEpisodeItem, forceReload: Boolean = false) {
+    fun openStreamsForEpisode(
+        meta: MetaUiData,
+        episode: MetaEpisodeItem,
+        forceReload: Boolean = false,
+        offlineDownload: DownloadItem? = null
+    ) {
         val epKey = "ep::${meta.apiKey}::${episode.season}::${episode.number}::${episode.data}"
         val current = _streamState.value
         if (!forceReload && current.activeKey == epKey && (current.isLoading || current.servers.isNotEmpty())) {
@@ -133,7 +145,9 @@ class MetaViewModel : ViewModel() {
 
         lastStreamTargetMeta = meta
         lastStreamTargetEpisode = episode
+        lastStreamTargetDownload = offlineDownload
         val barLabel = formatEpisodeBarLabel(episode)
+        val offlinePair = buildOfflineServerPair(offlineDownload, meta, "$barLabel • ${episode.title}")
         startStreamFetch(
             key = epKey,
             activeEpisodeData = episode.data,
@@ -141,11 +155,17 @@ class MetaViewModel : ViewModel() {
             subtitle = episode.title,
             meta = meta,
             episode = episode,
-            expandOnStart = false
+            expandOnStart = false,
+            initialOfflineServer = offlinePair?.first,
+            offlineSource = offlinePair?.second
         )
     }
 
-    fun openStreamsForMovie(meta: MetaUiData, forceReload: Boolean = false) {
+    fun openStreamsForMovie(
+        meta: MetaUiData,
+        forceReload: Boolean = false,
+        offlineDownload: DownloadItem? = null
+    ) {
         val movieKey = "movie::${meta.apiKey}::${meta.movieDataUrl ?: meta.url}"
         val current = _streamState.value
         if (!forceReload && current.activeKey == movieKey && (current.isLoading || current.servers.isNotEmpty())) {
@@ -155,6 +175,8 @@ class MetaViewModel : ViewModel() {
 
         lastStreamTargetMeta = meta
         lastStreamTargetEpisode = null
+        lastStreamTargetDownload = offlineDownload
+        val offlinePair = buildOfflineServerPair(offlineDownload, meta, "")
         startStreamFetch(
             key = movieKey,
             activeEpisodeData = null,
@@ -162,7 +184,9 @@ class MetaViewModel : ViewModel() {
             subtitle = meta.title,
             meta = meta,
             episode = null,
-            expandOnStart = true
+            expandOnStart = true,
+            initialOfflineServer = offlinePair?.first,
+            offlineSource = offlinePair?.second
         )
     }
 
@@ -206,11 +230,43 @@ class MetaViewModel : ViewModel() {
     fun retryStreams() {
         val meta = lastStreamTargetMeta ?: return
         val ep = lastStreamTargetEpisode
+        val dl = lastStreamTargetDownload
         if (ep != null) {
-            openStreamsForEpisode(meta, ep, forceReload = true)
+            openStreamsForEpisode(meta, ep, forceReload = true, offlineDownload = dl)
         } else {
-            openStreamsForMovie(meta, forceReload = true)
+            openStreamsForMovie(meta, forceReload = true, offlineDownload = dl)
         }
+    }
+
+    private fun buildOfflineServerPair(
+        dl: DownloadItem?,
+        meta: MetaUiData,
+        fallbackEpLabel: String
+    ): Pair<StreamServerItem, PlaybackSource>? {
+        if (dl == null || dl.status != DownloadStatus.COMPLETED || dl.localMediaPath.isBlank()) return null
+        val file = File(dl.localMediaPath)
+        if (!file.exists()) return null
+        val playback = dl.toPlaybackSource().let { src ->
+            src.copy(
+                episodeLabel = src.episodeLabel.ifBlank { fallbackEpLabel },
+                mediaType = dl.mediaType ?: meta.typeLabel
+            )
+        }
+        val size = file.length().takeIf { it > 0L } ?: dl.totalBytes.takeIf { it > 0L }
+        val server = StreamServerItem(
+            id = "offline::${dl.id}",
+            name = "Offline (${dl.serverName})",
+            source = "Offline",
+            url = Uri.fromFile(file).toString(),
+            qualityLabel = dl.qualityLabel,
+            typeBadge = "OFFLINE",
+            audioTag = dl.audioLabel,
+            subtitleCount = dl.subtitles.size,
+            extraInfo = "Downloaded",
+            sizeBytes = size,
+            fullTitle = dl.episodeLabel?.takeIf { it.isNotBlank() } ?: dl.title
+        )
+        return server to playback
     }
 
     private fun startStreamFetch(
@@ -220,11 +276,13 @@ class MetaViewModel : ViewModel() {
         subtitle: String,
         meta: MetaUiData,
         episode: MetaEpisodeItem?,
-        expandOnStart: Boolean
+        expandOnStart: Boolean,
+        initialOfflineServer: StreamServerItem? = null,
+        offlineSource: PlaybackSource? = null
     ) {
         val myStreamId = streamRequestCounter.incrementAndGet()
         streamJob?.cancel()
-        userPickedServer = false
+        userPickedServer = initialOfflineServer != null
 
         _streamState.value = StreamSheetState(
             activeKey = key,
@@ -234,11 +292,12 @@ class MetaViewModel : ViewModel() {
             isExpanded = expandOnStart,
             isMinimized = !expandOnStart,
             isLoading = true,
-            servers = emptyList(),
-            selectedServer = null,
+            servers = listOfNotNull(initialOfflineServer),
+            selectedServer = initialOfflineServer,
             subtitles = emptyList(),
-            subtitleCount = 0,
-            errorMessage = null
+            subtitleCount = initialOfflineServer?.subtitleCount ?: 0,
+            errorMessage = null,
+            offlineSource = offlineSource
         )
 
         streamJob = viewModelScope.launch(Dispatchers.IO) {
@@ -297,14 +356,15 @@ class MetaViewModel : ViewModel() {
                     subtitleCount = effectiveSubCount,
                     subtitles = mergedSubs
                 )
-                val sortedServers = (current.servers + updatedServer)
-                    .sortedByDescending { qualityRank(it.qualityLabel) }
+                val (offlineServers, onlineServers) = (current.servers + updatedServer)
+                    .partition { it.id.startsWith("offline::") }
+                val sortedServers = offlineServers + onlineServers.sortedByDescending { qualityRank(it.qualityLabel) }
 
                 val currentSelected = current.selectedServer
                 val nextSelected = when {
                     userPickedServer && currentSelected != null -> currentSelected
                     currentSelected == null -> updatedServer
-                    !isDirectPlayable(currentSelected) && isDirectPlayable(updatedServer) -> updatedServer
+                    !currentSelected.id.startsWith("offline::") && !isDirectPlayable(currentSelected) && isDirectPlayable(updatedServer) -> updatedServer
                     else -> currentSelected
                 }
 

@@ -34,11 +34,39 @@ object WatchlistStore {
         _recentSearches.value = loadStringList(KEY_RECENT_SEARCHES)
     }
 
-    fun isInWatchlist(url: String): Boolean = _watchlist.value.any { it.url == url }
+    fun normalizeUrl(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return ""
+        return runCatching {
+            val uri = android.net.Uri.parse(trimmed)
+            val scheme = uri.scheme?.lowercase()
+            val host = uri.host?.lowercase()
+            if (!scheme.isNullOrBlank() && !host.isNullOrBlank()) {
+                val path = (uri.encodedPath ?: "").trimEnd('/')
+                val query = uri.encodedQuery?.let { "?$it" }.orEmpty()
+                val port = if (uri.port > 0) ":${uri.port}" else ""
+                "$scheme://$host$port$path$query"
+            } else {
+                trimmed.trimEnd('/')
+            }
+        }.getOrElse { trimmed.trimEnd('/') }
+    }
 
-    fun toggleWatchlist(item: MediaCardItem): Boolean {
+    fun urlsMatch(a: String?, b: String?): Boolean {
+        if (a.isNullOrBlank() || b.isNullOrBlank()) return false
+        return normalizeUrl(a) == normalizeUrl(b)
+    }
+
+    fun isInWatchlist(url: String, alternateUrl: String? = null): Boolean =
+        _watchlist.value.any {
+            urlsMatch(it.url, url) || (alternateUrl != null && urlsMatch(it.url, alternateUrl))
+        }
+
+    fun toggleWatchlist(item: MediaCardItem, alternateUrl: String? = null): Boolean {
         val current = _watchlist.value.toMutableList()
-        val existingIdx = current.indexOfFirst { it.url == item.url }
+        val existingIdx = current.indexOfFirst {
+            urlsMatch(it.url, item.url) || (alternateUrl != null && urlsMatch(it.url, alternateUrl))
+        }
         val added: Boolean
         if (existingIdx >= 0) {
             current.removeAt(existingIdx)
@@ -53,13 +81,13 @@ object WatchlistStore {
     }
 
     fun removeFromWatchlist(url: String) {
-        val updated = _watchlist.value.filterNot { it.url == url }
+        val updated = _watchlist.value.filterNot { urlsMatch(it.url, url) }
         _watchlist.value = updated
         saveMediaList(KEY_WATCHLIST, updated)
     }
 
     fun recordViewed(item: MediaCardItem) {
-        val current = _recentlyViewed.value.filterNot { it.url == item.url }.toMutableList()
+        val current = _recentlyViewed.value.filterNot { urlsMatch(it.url, item.url) }.toMutableList()
         current.add(0, item)
         val trimmed = current.take(30)
         _recentlyViewed.value = trimmed

@@ -16,6 +16,7 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultDataSource
@@ -29,6 +30,7 @@ import androidx.media3.extractor.DefaultExtractorsFactory
 import com.xtsream.player.model.PlaybackSource
 import com.xtsream.player.model.PlayerBackendMode
 import com.xtsream.player.model.PlayerResizeMode
+import com.xtsream.player.model.PlayerSubtitleCue
 import com.xtsream.player.model.PlayerSubtitleSource
 import com.xtsream.player.model.PlayerTrackOption
 import com.xtsream.player.model.PlayerUiState
@@ -37,6 +39,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,15 +48,19 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.File
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
 @OptIn(UnstableApi::class)
 class XtreamPlayerEngine(
     context: Context,
-    okHttpClient: OkHttpClient
+    private val okHttpClient: OkHttpClient
 ) {
     companion object {
         private const val TAG = "XtreamPlayerEngine"
@@ -67,7 +74,13 @@ class XtreamPlayerEngine(
 
     private val appContext = context.applicationContext
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mpvExecutor = Executors.newSingleThreadExecutor { r -> Thread(r, "XtreamMpvThread") }
+    private val mpvDispatcher = mpvExecutor.asCoroutineDispatcher()
+    private val mpvSurfaceLock = Any()
+    private val mpvGeneration = AtomicLong(0L)
+
     private var tickerJob: Job? = null
+    private var cueParseJob: Job? = null
 
     private val dynamicHeadersRef = AtomicReference<Map<String, String>>(emptyMap())
     private val okHttpDataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
@@ -114,12 +127,21 @@ class XtreamPlayerEngine(
     private var attachedSubUrls: Set<String> = emptySet()
     private var userDisabledSubtitlesForSource: Boolean = false
     private var autoSelectedSubSourceId: String? = null
+    private var parsedCueUrl: String? = null
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
 
     // FFmpeg / libmpv fallback state
+    @Volatile
     private var activeSurface: Surface? = null
+    @Volatile
+    private var activeSurfaceWidth: Int = 0
+    @Volatile
+    private var activeSurfaceHeight: Int = 0
+    @Volatile
+    private var ffmpegStoppingIntentional: Boolean = false
+
     private var ffmpegPendingResumeMs: Long = 0L
     private var ffmpegPendingPlay: Boolean = false
     private var ffmpegAddedSubUrls = mutableSetOf<String>()
@@ -139,7 +161,7 @@ class XtreamPlayerEngine(
                 when (property) {
                     "pause" -> _uiState.update { it.copy(isPlaying = !value) }
                     "paused-for-cache" -> _uiState.update { it.copy(isBuffering = value) }
-                    "eof-reached" -> if (value) {
+                    "eof-reached" -> if (value && !ffmpegStoppingIntentional) {
                         _uiState.update { it.copy(isPlaying = false, isBuffering = false, hasEnded = true) }
                     }
                 }
@@ -192,7 +214,14 @@ class XtreamPlayerEngine(
                 engineScope.launch {
                     val st = _uiState.value
                     val text = if (!st.subtitlesEnabled || st.selectedSubtitleTrackId == null) "" else value
-                    _uiState.update { it.copy(activeFfmpegSubText = text) }
+                    _uiState.update { cur ->
+                        val updatedCues = if (text.isNotBlank() && parsedCueUrl == null) {
+                            val now = cur.currentPositionMs
+                            if (cur.subtitleCues.lastOrNull()?.text == text) cur.subtitleCues
+                            else (cur.subtitleCues + PlayerSubtitleCue(now, now + 3500L, text)).takeLast(200)
+                        } else cur.subtitleCues
+                        cur.copy(activeFfmpegSubText = text, subtitleCues = updatedCues)
+                    }
                 }
             }
         }
@@ -202,17 +231,40 @@ class XtreamPlayerEngine(
             engineScope.launch {
                 when (eventId) {
                     MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
-                        if (ffmpegPendingResumeMs > 600L) {
-                            runCatching {
-                                MPVLib.setPropertyDouble("time-pos", ffmpegPendingResumeMs / 1000.0)
+                        ffmpegStoppingIntentional = false
+                        val gen = mpvGeneration.get()
+                        engineScope.launch(mpvDispatcher) {
+                            if (mpvGeneration.get() != gen || !mpvInitialized) return@launch
+                            if (ffmpegPendingResumeMs > 600L) {
+                                runCatching {
+                                    MPVLib.setPropertyDouble("time-pos", ffmpegPendingResumeMs / 1000.0)
+                                }
+                                ffmpegPendingResumeMs = 0L
                             }
-                            ffmpegPendingResumeMs = 0L
-                        }
-                        attachFfmpegExternalSubtitles(_uiState.value.activeSource?.externalSubtitles.orEmpty())
-                        applyFfmpegResizeMode(_uiState.value.resizeMode)
-                        runCatching {
-                            MPVLib.setPropertyDouble("speed", _uiState.value.playbackSpeed.toDouble())
-                            MPVLib.setPropertyBoolean("pause", !ffmpegPendingPlay)
+                            attachFfmpegExternalSubtitlesLocked(_uiState.value.activeSource?.externalSubtitles.orEmpty())
+                            applyFfmpegResizeModeLocked(_uiState.value.resizeMode)
+                            runCatching {
+                                MPVLib.setPropertyDouble("speed", _uiState.value.playbackSpeed.toDouble())
+                                MPVLib.setPropertyDouble("sub-delay", _uiState.value.subtitleDelayMs / 1000.0)
+                                MPVLib.setPropertyBoolean("pause", !ffmpegPendingPlay)
+                            }
+                            synchronized(mpvSurfaceLock) {
+                                val surf = activeSurface
+                                if (surf != null && surf.isValid) {
+                                    runCatching {
+                                        MPVLib.attachSurface(surf)
+                                        if (activeSurfaceWidth > 0 && activeSurfaceHeight > 0) {
+                                            MPVLib.setPropertyString(
+                                                "android-surface-size",
+                                                "${activeSurfaceWidth}x${activeSurfaceHeight}"
+                                            )
+                                        }
+                                        MPVLib.setPropertyString("force-window", "yes")
+                                        MPVLib.setPropertyString("vo", "gpu")
+                                        MPVLib.setPropertyString("vid", "auto")
+                                    }
+                                }
+                            }
                         }
                         applyLoudnessBoost()
                         _uiState.update {
@@ -246,9 +298,22 @@ class XtreamPlayerEngine(
                     }
 
                     MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
-                        val eof = runCatching { MPVLib.getPropertyBoolean("eof-reached") == true }.getOrDefault(false)
-                        if (eof) {
-                            _uiState.update { it.copy(isPlaying = false, isBuffering = false, hasEnded = true) }
+                        if (!ffmpegStoppingIntentional) {
+                            val eof = runCatching { MPVLib.getPropertyBoolean("eof-reached") == true }
+                                .getOrDefault(false)
+                            if (eof) {
+                                _uiState.update {
+                                    it.copy(isPlaying = false, isBuffering = false, hasEnded = true)
+                                }
+                            } else {
+                                _uiState.update {
+                                    it.copy(
+                                        isPlaying = false,
+                                        isBuffering = false,
+                                        errorMessage = "Unable to decode video stream. Try another server or Retry."
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -310,6 +375,21 @@ class XtreamPlayerEngine(
                 parseMedia3Tracks(tracks)
             }
 
+            override fun onCues(cueGroup: CueGroup) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                val text = cueGroup.cues
+                    .mapNotNull { it.text?.toString()?.trim()?.takeIf { s -> s.isNotEmpty() } }
+                    .joinToString("\n")
+                _uiState.update { cur ->
+                    val updatedCues = if (text.isNotBlank() && parsedCueUrl == null) {
+                        val now = cur.currentPositionMs
+                        if (cur.subtitleCues.lastOrNull()?.text == text) cur.subtitleCues
+                        else (cur.subtitleCues + PlayerSubtitleCue(now, now + 3500L, text)).takeLast(200)
+                    } else cur.subtitleCues
+                    cur.copy(activeMedia3Cues = text, subtitleCues = updatedCues)
+                }
+            }
+
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
                 _uiState.update {
@@ -359,6 +439,9 @@ class XtreamPlayerEngine(
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
         autoSelectedSubSourceId = null
+        parsedCueUrl = null
+        cueParseJob?.cancel()
+        mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
 
         val unsupportedMessage = validatePlayableUrl(cleanUrl, source.typeBadge)
@@ -384,6 +467,9 @@ class XtreamPlayerEngine(
                     selectedAudioTrackId = null,
                     subtitleTracks = emptyList(),
                     selectedSubtitleTrackId = null,
+                    subtitleDelayMs = 0L,
+                    subtitleCues = emptyList(),
+                    activeMedia3Cues = "",
                     activeFfmpegSubText = "",
                     errorMessage = unsupportedMessage
                 )
@@ -421,10 +507,14 @@ class XtreamPlayerEngine(
                 selectedAudioTrackId = null,
                 subtitleTracks = emptyList(),
                 selectedSubtitleTrackId = null,
+                subtitleDelayMs = 0L,
+                subtitleCues = emptyList(),
+                activeMedia3Cues = "",
                 activeFfmpegSubText = "",
                 errorMessage = null
             )
         }
+        refreshCueTimelineForSelectedSubtitle()
     }
 
     private fun shouldTriggerFfmpegOnUnsupportedTracks(tracks: Tracks): Boolean {
@@ -466,7 +556,8 @@ class XtreamPlayerEngine(
                 val ok = runCatching {
                     MPVLib.create(appContext)
                     MPVLib.setOptionString("profile", "fast")
-                    MPVLib.setOptionString("vo", "gpu")
+                    MPVLib.setOptionString("vo", "null")
+                    MPVLib.setOptionString("force-window", "yes")
                     MPVLib.setOptionString("hwdec", "no")
                     MPVLib.setOptionString("video-sync", "audio")
                     MPVLib.setOptionString("ao", "audiotrack,opensles")
@@ -479,7 +570,6 @@ class XtreamPlayerEngine(
                     MPVLib.setOptionString("sub-back-color", "0/0/0/0")
                     MPVLib.setOptionString("volume-max", "200")
                     MPVLib.init()
-                    MPVLib.setOptionString("force-window", "no")
                     MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                     MPVLib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                     MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
@@ -490,6 +580,8 @@ class XtreamPlayerEngine(
                     MPVLib.observeProperty("aid", MPVLib.MpvFormat.MPV_FORMAT_INT64)
                     MPVLib.observeProperty("sid", MPVLib.MpvFormat.MPV_FORMAT_INT64)
                     true
+                }.onFailure { err ->
+                    Log.e(TAG, "MPVLib init failed", err)
                 }.getOrDefault(false)
                 mpvInitialized = ok
             }
@@ -506,25 +598,15 @@ class XtreamPlayerEngine(
         ffmpegAttemptedForSource = true
 
         val resumeMs = exoPlayer.currentPosition.takeIf { it > 0L } ?: _uiState.value.currentPositionMs
-        Log.i(TAG, "Switching immediately to Newffmmmmm FFmpeg at ${resumeMs}ms (reason=$reason)")
+        Log.i(TAG, "Switching to FFmpeg at ${resumeMs}ms (reason=$reason)")
 
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
 
-        if (!ensureMpvReady()) {
-            _uiState.update {
-                it.copy(
-                    isBuffering = false,
-                    isPlaying = false,
-                    errorMessage = "Device decoder failed and FFmpeg library could not load."
-                )
-            }
-            return
-        }
-
         ffmpegPendingResumeMs = resumeMs.coerceAtLeast(0L)
         ffmpegPendingPlay = autoPlay
         ffmpegAddedSubUrls.clear()
+        val generation = mpvGeneration.incrementAndGet()
 
         _uiState.update {
             it.copy(
@@ -535,26 +617,110 @@ class XtreamPlayerEngine(
                 videoTracks = emptyList(),
                 audioTracks = emptyList(),
                 subtitleTracks = emptyList(),
+                activeMedia3Cues = "",
                 activeFfmpegSubText = ""
             )
         }
 
-        applyFfmpegHeaders(source.headers)
-        activeSurface?.let { surf ->
-            runCatching {
-                MPVLib.setOptionString("force-window", "yes")
-                MPVLib.setPropertyString("vo", "gpu")
-                MPVLib.attachSurface(surf)
-                MPVLib.setPropertyString("vid", "auto")
+        engineScope.launch(mpvDispatcher) {
+            if (mpvGeneration.get() != generation) return@launch
+            if (!ensureMpvReady()) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (mpvGeneration.get() == generation) {
+                        _uiState.update {
+                            it.copy(
+                                isBuffering = false,
+                                isPlaying = false,
+                                errorMessage = "Device decoder failed and FFmpeg library could not load."
+                            )
+                        }
+                    }
+                }
+                return@launch
             }
-        }
-        runCatching {
-            MPVLib.command(arrayOf("loadfile", source.streamUrl.trim(), "replace"))
-            MPVLib.setPropertyBoolean("pause", !autoPlay)
+            if (mpvGeneration.get() != generation) return@launch
+
+            val targetUrl = resolveFfmpegPlayableUrl(source.streamUrl.trim())
+            if (targetUrl == null) {
+                withContext(Dispatchers.Main.immediate) {
+                    if (mpvGeneration.get() == generation) {
+                        _uiState.update {
+                            it.copy(
+                                isBuffering = false,
+                                isPlaying = false,
+                                errorMessage = "Offline video file cannot be opened for FFmpeg playback."
+                            )
+                        }
+                    }
+                }
+                return@launch
+            }
+
+            synchronized(mpvSurfaceLock) {
+                applyFfmpegHeadersLocked(source.headers)
+                val surf = activeSurface
+                if (surf != null && surf.isValid) {
+                    runCatching {
+                        MPVLib.attachSurface(surf)
+                        if (activeSurfaceWidth > 0 && activeSurfaceHeight > 0) {
+                            MPVLib.setPropertyString(
+                                "android-surface-size",
+                                "${activeSurfaceWidth}x${activeSurfaceHeight}"
+                            )
+                        }
+                        MPVLib.setPropertyString("force-window", "yes")
+                        MPVLib.setPropertyString("vo", "gpu")
+                        MPVLib.setPropertyString("vid", "auto")
+                        applyFfmpegResizeModeLocked(_uiState.value.resizeMode)
+                    }
+                } else {
+                    runCatching {
+                        MPVLib.setPropertyString("vo", "null")
+                    }
+                }
+                ffmpegStoppingIntentional = true
+                runCatching { MPVLib.command(arrayOf("stop")) }
+                ffmpegStoppingIntentional = false
+                runCatching {
+                    MPVLib.setPropertyDouble("sub-delay", _uiState.value.subtitleDelayMs / 1000.0)
+                    MPVLib.setPropertyBoolean("pause", !autoPlay)
+                    MPVLib.command(arrayOf("loadfile", targetUrl, "replace"))
+                }.onFailure { err ->
+                    Log.e(TAG, "MPV loadfile failed", err)
+                    engineScope.launch {
+                        if (mpvGeneration.get() == generation) {
+                            _uiState.update {
+                                it.copy(
+                                    isBuffering = false,
+                                    isPlaying = false,
+                                    errorMessage = "FFmpeg failed to open stream: ${err.localizedMessage ?: "error"}"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 
-    private fun applyFfmpegHeaders(headers: Map<String, String>) {
+    private fun resolveFfmpegPlayableUrl(rawUrl: String): String? {
+        val lower = rawUrl.lowercase(Locale.ENGLISH)
+        return when {
+            lower.startsWith("file:") -> {
+                val decodedPath = runCatching { Uri.parse(rawUrl).path }.getOrNull()?.takeIf { it.isNotBlank() }
+                if (decodedPath != null && File(decodedPath).exists()) decodedPath else null
+            }
+            lower.startsWith("content:") -> {
+                val fd = runCatching {
+                    appContext.contentResolver.openFileDescriptor(Uri.parse(rawUrl), "r")?.detachFd()
+                }.getOrNull()
+                if (fd != null && fd >= 0) "fdclose://$fd" else null
+            }
+            else -> rawUrl
+        }
+    }
+
+    private fun applyFfmpegHeadersLocked(headers: Map<String, String>) {
         var userAgent = DEFAULT_USER_AGENT
         val headerFields = mutableListOf<String>()
         headers.forEach { (k, v) ->
@@ -567,50 +733,73 @@ class XtreamPlayerEngine(
             }
         }
         runCatching {
-            MPVLib.setOptionString("user-agent", userAgent)
-            MPVLib.setOptionString("http-header-fields", headerFields.joinToString(","))
+            MPVLib.setPropertyString("user-agent", userAgent)
+            MPVLib.setPropertyString("http-header-fields", headerFields.joinToString(","))
         }
     }
 
-    private fun attachFfmpegExternalSubtitles(subs: List<PlayerSubtitleSource>) {
+    private fun attachFfmpegExternalSubtitlesLocked(subs: List<PlayerSubtitleSource>) {
         if (!mpvInitialized || subs.isEmpty()) return
         subs.forEach { sub ->
             val u = sub.url.trim()
             if (u.isNotBlank() && ffmpegAddedSubUrls.add(u)) {
+                val target = if (u.startsWith("file:", ignoreCase = true)) {
+                    runCatching { Uri.parse(u).path }.getOrNull()?.takeIf { it.isNotBlank() } ?: u
+                } else u
                 runCatching {
-                    MPVLib.command(arrayOf("sub-add", u, "auto", sub.label.ifBlank { sub.language }))
+                    MPVLib.command(arrayOf("sub-add", target, "auto", sub.label.ifBlank { sub.language }))
                 }
             }
         }
     }
 
     fun attachFfmpegSurface(surface: Surface) {
-        activeSurface = surface
-        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized) {
-            runCatching {
-                MPVLib.setOptionString("force-window", "yes")
-                MPVLib.setPropertyString("vo", "gpu")
-                MPVLib.attachSurface(surface)
-                MPVLib.setPropertyString("vid", "auto")
-                applyFfmpegResizeMode(_uiState.value.resizeMode)
+        synchronized(mpvSurfaceLock) {
+            activeSurface = surface
+            if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized && surface.isValid) {
+                runCatching {
+                    MPVLib.attachSurface(surface)
+                    if (activeSurfaceWidth > 0 && activeSurfaceHeight > 0) {
+                        MPVLib.setPropertyString(
+                            "android-surface-size",
+                            "${activeSurfaceWidth}x${activeSurfaceHeight}"
+                        )
+                    }
+                    MPVLib.setPropertyString("force-window", "yes")
+                    MPVLib.setPropertyString("vo", "gpu")
+                    MPVLib.setPropertyString("vid", "auto")
+                    applyFfmpegResizeModeLocked(_uiState.value.resizeMode)
+                }
             }
         }
     }
 
     fun onFfmpegSurfaceChanged(width: Int, height: Int) {
-        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized && width > 0 && height > 0) {
-            runCatching {
-                MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+        synchronized(mpvSurfaceLock) {
+            if (width > 0 && height > 0) {
+                activeSurfaceWidth = width
+                activeSurfaceHeight = height
+                if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized) {
+                    runCatching {
+                        MPVLib.setPropertyString("android-surface-size", "${width}x${height}")
+                    }
+                }
             }
         }
     }
 
     fun detachFfmpegSurface(surface: Surface? = null) {
-        if (surface == null || activeSurface === surface) {
+        synchronized(mpvSurfaceLock) {
+            if (surface != null && activeSurface !== surface) {
+                return
+            }
             activeSurface = null
-        }
-        if (mpvInitialized) {
-            runCatching { MPVLib.detachSurface() }
+            activeSurfaceWidth = 0
+            activeSurfaceHeight = 0
+            if (mpvInitialized) {
+                runCatching { MPVLib.setPropertyString("vo", "null") }
+                runCatching { MPVLib.detachSurface() }
+            }
         }
     }
 
@@ -618,15 +807,20 @@ class XtreamPlayerEngine(
         ffmpegPendingResumeMs = 0L
         ffmpegPendingPlay = false
         ffmpegAddedSubUrls.clear()
-        if (mpvInitialized) {
-            runCatching {
-                MPVLib.setPropertyBoolean("pause", true)
-                MPVLib.command(arrayOf("stop"))
+        engineScope.launch(mpvDispatcher) {
+            if (mpvInitialized) {
+                synchronized(mpvSurfaceLock) {
+                    ffmpegStoppingIntentional = true
+                    runCatching {
+                        MPVLib.setPropertyBoolean("pause", true)
+                        MPVLib.command(arrayOf("stop"))
+                    }
+                }
             }
         }
     }
 
-    private fun applyFfmpegResizeMode(mode: PlayerResizeMode) {
+    private fun applyFfmpegResizeModeLocked(mode: PlayerResizeMode) {
         if (!mpvInitialized) return
         runCatching {
             when (mode) {
@@ -754,7 +948,9 @@ class XtreamPlayerEngine(
         _uiState.update { it.copy(activeSource = updatedSource) }
 
         if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
-            attachFfmpegExternalSubtitles(combined)
+            engineScope.launch(mpvDispatcher) {
+                attachFfmpegExternalSubtitlesLocked(combined)
+            }
             return
         }
 
@@ -832,6 +1028,21 @@ class XtreamPlayerEngine(
         }
     }
 
+    fun playIfPrepared() {
+        val st = _uiState.value
+        if (!st.hasUserStarted) return
+        if (st.backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            ffmpegPendingPlay = true
+            if (mpvInitialized) {
+                runCatching { MPVLib.setPropertyBoolean("pause", false) }
+            }
+            _uiState.update { it.copy(isPlaying = true) }
+        } else {
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        }
+    }
+
     fun retry() {
         val src = _uiState.value.activeSource ?: return
         loadedSourceId = null
@@ -872,9 +1083,21 @@ class XtreamPlayerEngine(
         _uiState.update { it.copy(playbackSpeed = safeSpeed) }
     }
 
+    fun setSubtitleDelayMs(delayMs: Long) {
+        val clamped = delayMs.coerceIn(-120_000L, 120_000L)
+        if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV && mpvInitialized) {
+            runCatching { MPVLib.setPropertyDouble("sub-delay", clamped / 1000.0) }
+        }
+        _uiState.update { it.copy(subtitleDelayMs = clamped) }
+    }
+
+    fun shiftSubtitleDelay(deltaMs: Long) {
+        setSubtitleDelayMs(_uiState.value.subtitleDelayMs + deltaMs)
+    }
+
     fun setResizeMode(mode: PlayerResizeMode) {
         if (_uiState.value.backendMode == PlayerBackendMode.FFMPEG_MPV) {
-            applyFfmpegResizeMode(mode)
+            applyFfmpegResizeModeLocked(mode)
         }
         _uiState.update { it.copy(resizeMode = mode) }
     }
@@ -996,6 +1219,7 @@ class XtreamPlayerEngine(
                         subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = it.id == trackId) }
                     )
                 }
+                refreshCueTimelineForSelectedSubtitle()
             }
             return
         }
@@ -1009,6 +1233,7 @@ class XtreamPlayerEngine(
                 st.copy(
                     subtitlesEnabled = false,
                     selectedSubtitleTrackId = null,
+                    activeMedia3Cues = "",
                     subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = false) }
                 )
             }
@@ -1027,6 +1252,7 @@ class XtreamPlayerEngine(
                 subtitleTracks = st.subtitleTracks.map { it.copy(isSelected = it.id == trackId) }
             )
         }
+        refreshCueTimelineForSelectedSubtitle()
     }
 
     fun toggleSubtitles() {
@@ -1048,12 +1274,111 @@ class XtreamPlayerEngine(
         }
     }
 
+    private fun refreshCueTimelineForSelectedSubtitle() {
+        val st = _uiState.value
+        val source = st.activeSource ?: return
+        val extSubs = source.externalSubtitles
+        if (extSubs.isEmpty()) return
+
+        val selected = st.subtitleTracks.firstOrNull { it.id == st.selectedSubtitleTrackId }
+        val matchedExt = extSubs.firstOrNull { ext ->
+            selected != null && (
+                selected.label.equals(ext.label, ignoreCase = true) ||
+                    (!selected.language.isNullOrBlank() && selected.language.equals(ext.language, ignoreCase = true))
+                )
+        } ?: extSubs.firstOrNull() ?: return
+
+        if (matchedExt.url == parsedCueUrl) return
+        cueParseJob?.cancel()
+        cueParseJob = engineScope.launch(Dispatchers.IO) {
+            val rawText = loadSubtitleRawText(matchedExt) ?: return@launch
+            val cues = parseSrtOrVttCues(rawText)
+            if (cues.isNotEmpty()) {
+                parsedCueUrl = matchedExt.url
+                withContext(Dispatchers.Main.immediate) {
+                    _uiState.update { it.copy(subtitleCues = cues) }
+                }
+            }
+        }
+    }
+
+    private fun loadSubtitleRawText(sub: PlayerSubtitleSource): String? {
+        val u = sub.url.trim()
+        return runCatching {
+            when {
+                u.startsWith("file:", ignoreCase = true) -> {
+                    val path = Uri.parse(u).path ?: return null
+                    File(path).takeIf { it.exists() }?.readText()
+                }
+                u.startsWith("content:", ignoreCase = true) -> {
+                    appContext.contentResolver.openInputStream(Uri.parse(u))?.bufferedReader()?.use { it.readText() }
+                }
+                u.startsWith("http", ignoreCase = true) -> {
+                    val reqBuilder = Request.Builder().url(u)
+                    sub.headers.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) reqBuilder.header(k, v)
+                    }
+                    okHttpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                        if (resp.isSuccessful) resp.body?.string() else null
+                    }
+                }
+                else -> null
+            }
+        }.getOrNull()
+    }
+
+    private fun parseSrtOrVttCues(raw: String): List<PlayerSubtitleCue> {
+        val result = ArrayList<PlayerSubtitleCue>(256)
+        val blocks = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n\n")
+        val timeRegex = Regex(
+            """(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})\s*-->\s*(\d{1,2}:)?(\d{2}):(\d{2})[.,](\d{3})"""
+        )
+        for (block in blocks) {
+            val lines = block.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isEmpty()) continue
+            val timeIdx = lines.indexOfFirst { timeRegex.containsMatchIn(it) }
+            if (timeIdx < 0) continue
+            val match = timeRegex.find(lines[timeIdx]) ?: continue
+            val startMs = parseTimestampMs(
+                match.groupValues[1],
+                match.groupValues[2],
+                match.groupValues[3],
+                match.groupValues[4]
+            )
+            val endMs = parseTimestampMs(
+                match.groupValues[5],
+                match.groupValues[6],
+                match.groupValues[7],
+                match.groupValues[8]
+            )
+            val cueText = lines.drop(timeIdx + 1)
+                .joinToString("\n")
+                .replace(Regex("<[^>]+>"), "")
+                .trim()
+            if (cueText.isNotEmpty() && endMs >= startMs) {
+                result.add(PlayerSubtitleCue(startMs = startMs, endMs = endMs, text = cueText))
+            }
+        }
+        return result
+    }
+
+    private fun parseTimestampMs(hPart: String, mPart: String, sPart: String, msPart: String): Long {
+        val h = hPart.trimEnd(':').toLongOrNull() ?: 0L
+        val m = mPart.toLongOrNull() ?: 0L
+        val s = sPart.toLongOrNull() ?: 0L
+        val ms = msPart.toLongOrNull() ?: 0L
+        return ((h * 3600L + m * 60L + s) * 1000L) + ms
+    }
+
     fun stopImmediatelyForSwitch() {
         loadedSourceId = null
         attachedSubUrls = emptySet()
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
         autoSelectedSubSourceId = null
+        parsedCueUrl = null
+        cueParseJob?.cancel()
+        mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
@@ -1073,6 +1398,9 @@ class XtreamPlayerEngine(
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
         autoSelectedSubSourceId = null
+        parsedCueUrl = null
+        cueParseJob?.cancel()
+        mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
@@ -1094,15 +1422,26 @@ class XtreamPlayerEngine(
 
     fun release() {
         tickerJob?.cancel()
+        cueParseJob?.cancel()
+        mpvGeneration.incrementAndGet()
         engineScope.cancel()
         runCatching { loudnessEnhancer?.release() }
         loudnessEnhancer = null
         loudnessSessionId = C.AUDIO_SESSION_ID_UNSET
-        stopFfmpegPlayback()
         if (mpvInitialized) {
-            MPVLib.removeObserver(mpvObserver)
-            detachFfmpegSurface()
+            synchronized(mpvSurfaceLock) {
+                ffmpegStoppingIntentional = true
+                runCatching {
+                    MPVLib.setPropertyBoolean("pause", true)
+                    MPVLib.command(arrayOf("stop"))
+                }
+                MPVLib.removeObserver(mpvObserver)
+                runCatching { MPVLib.setPropertyString("vo", "null") }
+                runCatching { MPVLib.detachSurface() }
+                activeSurface = null
+            }
         }
+        runCatching { mpvExecutor.shutdown() }
         exoPlayer.release()
     }
 

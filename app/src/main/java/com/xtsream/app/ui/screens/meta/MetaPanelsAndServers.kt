@@ -49,7 +49,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.xtsream.app.ui.components.AppIcons
-import com.xtsream.app.ui.components.AutoFitSingleLineText
+import com.xtsream.app.ui.components.FilterActionIcon
 import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.GlassBlurState
 import com.xtsream.app.ui.components.M3InlineSpinner
@@ -88,6 +88,7 @@ internal fun HardDockedPanel(
     val scope = rememberCoroutineScope()
     val dragOffsetPx = remember(visible) { Animatable(0f) }
     val dismissThresholdPx = with(density) { 78.dp.toPx() }
+    val panelHeightPx = with(density) { panelHeight.toPx() }
 
     Box(modifier = Modifier.fillMaxSize()) {
         AnimatedVisibility(
@@ -130,13 +131,17 @@ internal fun HardDockedPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .pointerInput(title) {
+                        .pointerInput(title, panelHeightPx) {
                             detectVerticalDragGestures(
                                 onDragEnd = {
-                                    if (dragOffsetPx.value >= dismissThresholdPx) {
-                                        onDismiss()
-                                    } else {
-                                        scope.launch {
+                                    scope.launch {
+                                        if (dragOffsetPx.value >= dismissThresholdPx) {
+                                            dragOffsetPx.animateTo(
+                                                targetValue = panelHeightPx.coerceAtLeast(1f),
+                                                animationSpec = tween(durationMillis = 160)
+                                            )
+                                            onDismiss()
+                                        } else {
                                             dragOffsetPx.animateTo(
                                                 0f,
                                                 animationSpec = spring(
@@ -337,7 +342,7 @@ internal fun FrostedRangeDialog(
 }
 
 /**
- * Frosted floating modal shown when user holds an episode for ~1 second.
+ * Frosted floating modal shown when user holds an episode.
  */
 @Composable
 internal fun EpisodeHoldPreviewDialog(
@@ -347,6 +352,7 @@ internal fun EpisodeHoldPreviewDialog(
     isDownloaded: Boolean,
     glassState: GlassBlurState,
     blurRadiusDp: Float,
+    mediaType: String? = null,
     onPlay: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -387,7 +393,7 @@ internal fun EpisodeHoldPreviewDialog(
                     hasDub = episode.hasDub,
                     isDownloaded = isDownloaded,
                     badgeScale = 1.18f,
-                    notchBgColor = AppColors.Surface,
+                    mediaType = mediaType,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -515,7 +521,7 @@ internal fun DescriptionPanelBody(
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
-                    Icon(AppIcons.Movie, null, tint = AppColors.TextMuted, modifier = Modifier.size(24.dp))
+                    Icon(AppIcons.mediaTypeIcon(meta.typeLabel), null, tint = AppColors.TextMuted, modifier = Modifier.size(24.dp))
                 }
             }
 
@@ -676,14 +682,44 @@ internal fun DescriptionPanelBody(
     }
 }
 
+internal data class ServerSizeBucket(val index: Int, val label: String)
+
+internal fun serverSizeBucketIndex(sizeBytes: Long): Int =
+    (sizeBytes / (500L * 1024L * 1024L)).toInt()
+
+internal fun serverSizeBucketLabel(index: Int): String = when (index) {
+    0 -> "< 500 MB"
+    1 -> "500 MB – 1 GB"
+    else -> {
+        val startGb = index * 0.5
+        val endGb = (index + 1) * 0.5
+        val sStr = if (startGb % 1.0 == 0.0) "${startGb.toInt()} GB" else String.format(Locale.US, "%.1f GB", startGb)
+        val eStr = if (endGb % 1.0 == 0.0) "${endGb.toInt()} GB" else String.format(Locale.US, "%.1f GB", endGb)
+        "$sStr – $eStr"
+    }
+}
+
+internal fun formatServerBytesCompact(bytes: Long): String {
+    if (bytes < 1024L * 1024L) return "${(bytes / 1024.0).toInt()} KB"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1024.0) {
+        String.format(Locale.US, "%.2f GB", mb / 1024.0)
+    } else {
+        String.format(Locale.US, "%.1f MB", mb)
+    }
+}
+
 @Composable
 internal fun StreamServersPanelBody(
     streamState: StreamSheetState,
+    episodeHeaderLabel: String? = null,
     onSelectServer: (StreamServerItem) -> Unit,
     onRetry: () -> Unit
 ) {
     var selectedQuality by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
     var selectedAudio by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
+    var selectedLanguage by remember(streamState.activeKey) { mutableStateOf<String?>(null) }
+    var selectedSizeBucket by remember(streamState.activeKey) { mutableStateOf<ServerSizeBucket?>(null) }
 
     val availableQualities = remember(streamState.servers) {
         streamState.servers
@@ -696,28 +732,98 @@ internal fun StreamServersPanelBody(
             .mapNotNull { it.audioTag?.trim()?.takeIf { t -> t.isNotBlank() } }
             .distinctBy { it.lowercase() }
     }
+    val availableLanguages = remember(streamState.servers) {
+        streamState.servers
+            .flatMap { it.languages }
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
+    }
+    val availableSizeBuckets = remember(streamState.servers) {
+        streamState.servers
+            .mapNotNull { it.sizeBytes?.takeIf { b -> b > 0L } }
+            .map { serverSizeBucketIndex(it) }
+            .distinct()
+            .sorted()
+            .map { ServerSizeBucket(it, serverSizeBucketLabel(it)) }
+    }
 
-    val filteredServers = remember(streamState.servers, selectedQuality, selectedAudio) {
+    val activeFilterCount = listOfNotNull(
+        selectedQuality,
+        selectedAudio,
+        selectedLanguage,
+        selectedSizeBucket
+    ).size
+
+    val filteredServers = remember(
+        streamState.servers,
+        selectedQuality,
+        selectedAudio,
+        selectedLanguage,
+        selectedSizeBucket
+    ) {
         streamState.servers.filter { srv ->
             val qOk = selectedQuality == null ||
-                srv.qualityLabel.isBlank() ||
                 srv.qualityLabel.equals(selectedQuality, ignoreCase = true)
             val aOk = selectedAudio == null ||
-                srv.audioTag.isNullOrBlank() ||
                 srv.audioTag.equals(selectedAudio, ignoreCase = true)
-            qOk && aOk
+            val lOk = selectedLanguage == null ||
+                srv.languages.any { it.equals(selectedLanguage, ignoreCase = true) }
+            val sOk = selectedSizeBucket == null ||
+                (srv.sizeBytes != null && serverSizeBucketIndex(srv.sizeBytes!!) == selectedSizeBucket!!.index)
+            qOk && aOk && lOk && sOk
         }
     }
 
+    val serverRows = remember(filteredServers) { filteredServers.chunked(2) }
+    val showFilters = streamState.servers.isNotEmpty() && (
+        availableQualities.isNotEmpty() ||
+            availableAudioTags.isNotEmpty() ||
+            availableLanguages.isNotEmpty() ||
+            availableSizeBuckets.isNotEmpty()
+        )
+
     Column(modifier = Modifier.fillMaxSize()) {
-        if (streamState.servers.isNotEmpty() && (availableQualities.isNotEmpty() || availableAudioTags.isNotEmpty())) {
+        if (showFilters) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                // Filter summary / clear pill
+                Row(
+                    modifier = Modifier
+                        .height(30.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(if (activeFilterCount > 0) AppColors.Primary.copy(alpha = 0.22f) else AppColors.SurfaceCard)
+                        .clickable(enabled = activeFilterCount > 0) {
+                            selectedQuality = null
+                            selectedAudio = null
+                            selectedLanguage = null
+                            selectedSizeBucket = null
+                        }
+                        .padding(horizontal = 11.dp)
+                        .testTag("server_filter_summary_pill"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    FilterActionIcon(
+                        activeCount = activeFilterCount,
+                        tint = if (activeFilterCount > 0) AppColors.Primary else AppColors.TextSecondary,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = if (activeFilterCount > 0) "Clear" else "Filter",
+                        color = if (activeFilterCount > 0) AppColors.Primary else AppColors.TextSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1
+                    )
+                }
+
                 if (availableQualities.isNotEmpty()) {
                     ServerFilterDropdownPill(
                         prefix = "Quality",
@@ -735,6 +841,28 @@ internal fun StreamServersPanelBody(
                         options = availableAudioTags,
                         tag = "server_filter_audio_pill",
                         onSelect = { selectedAudio = it }
+                    )
+                }
+
+                if (availableLanguages.isNotEmpty()) {
+                    ServerFilterDropdownPill(
+                        prefix = "Language",
+                        selectedValue = selectedLanguage,
+                        options = availableLanguages,
+                        tag = "server_filter_language_pill",
+                        onSelect = { selectedLanguage = it }
+                    )
+                }
+
+                if (availableSizeBuckets.isNotEmpty()) {
+                    ServerFilterDropdownPill(
+                        prefix = "Size",
+                        selectedValue = selectedSizeBucket?.label,
+                        options = availableSizeBuckets.map { it.label },
+                        tag = "server_filter_size_pill",
+                        onSelect = { chosen ->
+                            selectedSizeBucket = availableSizeBuckets.firstOrNull { it.label == chosen }
+                        }
                     )
                 }
             }
@@ -793,22 +921,73 @@ internal fun StreamServersPanelBody(
                 }
             }
 
+            filteredServers.isEmpty() -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f)
+                        .padding(horizontal = 24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(
+                            text = "No servers match the active filters.",
+                            color = AppColors.TextSecondary,
+                            fontSize = 13.5.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(AppColors.SurfaceCard)
+                                .clickable {
+                                    selectedQuality = null
+                                    selectedAudio = null
+                                    selectedLanguage = null
+                                    selectedSizeBucket = null
+                                }
+                                .padding(horizontal = 16.dp, vertical = 8.dp)
+                        ) {
+                            Text("Reset Filters", color = AppColors.Primary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
             else -> {
                 LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
-                    contentPadding = PaddingValues(vertical = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     itemsIndexed(
-                        items = filteredServers,
-                        key = { idx, srv -> "srv_${idx}_${srv.id}" }
-                    ) { idx, server ->
-                        val isSelected = streamState.selectedServer?.id == server.id
-                        StreamServerRow(
-                            server = server,
-                            index = idx,
-                            isSelected = isSelected,
-                            onClick = { onSelectServer(server) }
-                        )
+                        items = serverRows,
+                        key = { rowIdx, pair -> "srv_row_${rowIdx}_${pair.first().id}" }
+                    ) { rowIdx, pair ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            pair.forEachIndexed { colIdx, server ->
+                                val itemIdx = rowIdx * 2 + colIdx
+                                val isSelected = streamState.selectedServer?.id == server.id
+                                TorrentioServerCard(
+                                    server = server,
+                                    episodeHeaderLabel = episodeHeaderLabel,
+                                    isSelected = isSelected,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("meta_server_row_$itemIdx"),
+                                    onClick = { onSelectServer(server) }
+                                )
+                            }
+                            if (pair.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
                     }
                 }
             }
@@ -816,8 +995,209 @@ internal fun StreamServersPanelBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ServerFilterDropdownPill(
+internal fun TorrentioServerCard(
+    server: StreamServerItem,
+    episodeHeaderLabel: String? = null,
+    isSelected: Boolean = false,
+    statusBadgeText: String? = null,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val cardBg = if (isSelected) AppColors.Primary.copy(alpha = 0.16f) else AppColors.SurfaceCard
+    val playTint = if (isSelected) AppColors.Accent else AppColors.Success
+    val headerTitle = listOfNotNull(
+        server.source.takeIf { it.isNotBlank() },
+        server.qualityLabel.takeIf { it.isNotBlank() },
+        episodeHeaderLabel?.takeIf { it.isNotBlank() }
+    ).joinToString(" • ").ifBlank { server.name }
+
+    val bodyText = server.fullTitle?.takeIf { it.isNotBlank() } ?: server.name
+
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(cardBg)
+            .clickable { onClick() }
+            .padding(11.dp),
+        verticalArrangement = Arrangement.spacedBy(7.dp)
+    ) {
+        // Top Header: Play dot + concise header + optional selected/downloaded badge
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .clip(CircleShape)
+                    .background(playTint),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = AppIcons.Play,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(11.dp)
+                )
+            }
+            Text(
+                text = headerTitle,
+                color = if (isSelected) AppColors.Accent else AppColors.TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (!statusBadgeText.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(AppColors.SurfaceElevated)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = statusBadgeText,
+                        color = AppColors.Primary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
+            } else if (isSelected) {
+                Icon(
+                    imageVector = AppIcons.Check,
+                    contentDescription = "Selected",
+                    tint = AppColors.Accent,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+        }
+
+        // Full untruncated stream title
+        Text(
+            text = bodyText,
+            color = AppColors.TextPrimary.copy(alpha = 0.90f),
+            fontSize = 11.5.sp,
+            lineHeight = 15.5.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        // Metadata + Size + Language + Audio + Subtitles chips
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            if (server.seeders != null) {
+                ServerMetaChip(
+                    icon = AppIcons.Person,
+                    iconTint = AppColors.Primary,
+                    text = server.seeders.toString()
+                )
+            }
+
+            if (server.sizeBytes != null && server.sizeBytes!! > 0L) {
+                ServerMetaChip(
+                    icon = AppIcons.Storage,
+                    iconTint = AppColors.TextSecondary,
+                    text = formatServerBytesCompact(server.sizeBytes!!)
+                )
+            }
+
+            if (server.typeBadge.isNotBlank()) {
+                ServerMetaChip(
+                    icon = null,
+                    iconTint = AppColors.TextSecondary,
+                    text = server.typeBadge
+                )
+            }
+
+            if (server.subtitleCount > 0) {
+                ServerMetaChip(
+                    icon = AppIcons.ClosedCaption,
+                    iconTint = AppColors.Primary,
+                    text = "${server.subtitleCount}"
+                )
+            }
+
+            if (!server.audioTag.isNullOrBlank()) {
+                val tag = server.audioTag.orEmpty()
+                val isDub = tag.contains("Dub", ignoreCase = true) || tag.contains("Dual", ignoreCase = true)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(if (isDub) AppColors.DubPill else AppColors.SubPill)
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isDub) AppIcons.Mic else AppIcons.ClosedCaption,
+                        contentDescription = null,
+                        tint = AppColors.AudioBadgeInk,
+                        modifier = Modifier.size(9.5.dp)
+                    )
+                    Text(
+                        text = tag,
+                        color = AppColors.AudioBadgeInk,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
+                }
+            }
+
+            server.languages.take(3).forEach { lang ->
+                if (!lang.equals(server.audioTag, ignoreCase = true)) {
+                    ServerMetaChip(
+                        icon = null,
+                        iconTint = AppColors.TextSecondary,
+                        text = lang
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ServerMetaChip(
+    icon: androidx.compose.ui.graphics.vector.ImageVector?,
+    iconTint: Color,
+    text: String
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(AppColors.SurfaceElevated)
+            .padding(horizontal = 6.5.dp, vertical = 2.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = iconTint,
+                modifier = Modifier.size(10.dp)
+            )
+        }
+        Text(
+            text = text,
+            color = AppColors.TextSecondary,
+            fontSize = 9.5.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun ServerFilterDropdownPill(
     prefix: String,
     selectedValue: String?,
     options: List<String>,
@@ -902,155 +1282,6 @@ private fun ServerFilterDropdownPill(
 }
 
 @Composable
-private fun StreamServerRow(
-    server: StreamServerItem,
-    index: Int,
-    isSelected: Boolean,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable { onClick() }
-            .padding(horizontal = 18.dp, vertical = 10.dp)
-            .testTag("meta_server_row_$index"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                AutoFitSingleLineText(
-                    text = server.name,
-                    color = if (isSelected) AppColors.Accent else AppColors.TextPrimary,
-                    maxFontSizeSp = 13.5f,
-                    minFontSizeSp = 9.5f,
-                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (server.qualityLabel.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(AppColors.Primary)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = server.qualityLabel,
-                            color = AppColors.OnPrimary,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                if (server.typeBadge.isNotBlank()) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(AppColors.SurfaceCard)
-                            .padding(horizontal = 8.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = server.typeBadge,
-                            color = AppColors.TextSecondary,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(AppColors.SurfaceCard)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ClosedCaption,
-                        contentDescription = "Subtitles",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(10.5.dp)
-                    )
-                    Text(
-                        text = "${server.subtitleCount}",
-                        color = AppColors.TextPrimary,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
-
-                if (!server.audioTag.isNullOrBlank()) {
-                    val audioTag = server.audioTag.orEmpty()
-                    val isDub = audioTag.equals("Dub", ignoreCase = true)
-                    val pillBg = if (isDub) AppColors.DubPill else AppColors.SubPill
-                    val icon = if (isDub) AppIcons.Mic else AppIcons.ClosedCaption
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .background(pillBg)
-                            .padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = audioTag,
-                            tint = AppColors.AudioBadgeInk,
-                            modifier = Modifier.size(10.dp)
-                        )
-                        Text(
-                            text = audioTag,
-                            color = AppColors.AudioBadgeInk,
-                            fontSize = 9.5.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                if (!server.extraInfo.isNullOrBlank()) {
-                    Text(
-                        text = server.extraInfo.orEmpty(),
-                        color = AppColors.TextMuted,
-                        fontSize = 10.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
-
-        if (isSelected) {
-            Icon(
-                imageVector = AppIcons.Check,
-                contentDescription = "Playing server",
-                tint = AppColors.Accent,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-@Composable
 private fun ActorItem(actor: MetaActorItem, headers: Map<String, String>) {
     val context = LocalContext.current
     Column(
@@ -1098,3 +1329,4 @@ private fun ActorItem(actor: MetaActorItem, headers: Map<String, String>) {
         }
     }
 }
+

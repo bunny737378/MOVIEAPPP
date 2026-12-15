@@ -48,6 +48,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xtsream.player.model.PlayerSubtitleCue
 import com.xtsream.player.model.PlayerUiState
 
 private enum class PortraitMenuPage(val title: String) {
@@ -70,6 +71,8 @@ fun PlayerPortraitMenuSheet(
     onCycleResizeMode: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onShiftSubtitleDelay: (Long) -> Unit = {},
+    onSetSubtitleDelay: (Long) -> Unit = {},
     glassContainer: PlayerGlassContainer = { mod, shape, content ->
         Box(
             modifier = mod
@@ -237,20 +240,9 @@ fun PlayerPortraitMenuSheet(
                                         icon = PlayerIcons.SubtitlesOn,
                                         title = "Captions",
                                         value = currentCaptionLabel,
-                                        showChevron = hasMultiSubtitles,
+                                        showChevron = true,
                                         enabled = true,
-                                        onClick = {
-                                            if (hasMultiSubtitles) {
-                                                page = PortraitMenuPage.Caption
-                                            } else {
-                                                val single = state.subtitleTracks.first()
-                                                if (state.subtitlesEnabled && state.selectedSubtitleTrackId != null) {
-                                                    onSelectSubtitleTrack(null)
-                                                } else {
-                                                    onSelectSubtitleTrack(single.id)
-                                                }
-                                            }
-                                        }
+                                        onClick = { page = PortraitMenuPage.Caption }
                                     )
                                 }
                                 PortraitMenuRootItem(
@@ -315,6 +307,17 @@ fun PlayerPortraitMenuSheet(
                             }
 
                             PortraitMenuPage.Caption -> {
+                                SubtitleSyncPanel(
+                                    delayMs = state.subtitleDelayMs,
+                                    currentPositionMs = state.currentPositionMs,
+                                    cues = state.subtitleCues,
+                                    onShiftDelay = onShiftSubtitleDelay,
+                                    onSetDelay = onSetSubtitleDelay,
+                                    textPrimary = cs.onSurface,
+                                    textSecondary = cs.onSurfaceVariant,
+                                    accent = cs.secondary,
+                                    surfaceTint = cs.onSurface.copy(alpha = 0.08f)
+                                )
                                 PortraitMenuChoiceItem(
                                     title = "Off",
                                     subtitle = "Hide subtitles",

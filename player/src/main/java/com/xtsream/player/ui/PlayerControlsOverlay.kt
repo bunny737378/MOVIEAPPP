@@ -346,6 +346,7 @@ internal fun PlayerInteractiveLayer(
                 isSearchingStreams = state.activeSource == null,
                 isPrepared = state.isPrepared,
                 isFullscreen = isFullscreen,
+                mediaType = state.activeSource?.mediaType,
                 glassContainer = glassContainer,
                 onBackClick = onBackClick,
                 onStartPlayback = onStartPlayback,
@@ -369,15 +370,18 @@ internal fun PlayerInteractiveLayer(
             )
         }
 
-        // Active Controls HUD (auto-hides even while paused)
+        // Active Controls HUD (auto-hides even while paused; hides cleanly during brightness/volume HUD)
         if (
             state.hasUserStarted &&
             state.errorMessage == null &&
             !isLocked &&
             !hasMenuOpen
         ) {
+            val isSeekingNow = slideSeeking || isScrubbing
+            val showControlsLayer = (controlsVisible || isSeekingNow) && activeHud == GestureHudType.None
+
             AnimatedVisibility(
-                visible = controlsVisible || slideSeeking,
+                visible = showControlsLayer,
                 enter = fadeIn(tween(170)),
                 exit = fadeOut(tween(190)),
                 modifier = Modifier.fillMaxSize()
@@ -388,6 +392,7 @@ internal fun PlayerInteractiveLayer(
                     hasEpisodes = hasEpisodes,
                     hasServers = hasServers,
                     glassContainer = glassContainer,
+                    hideChromeForSeek = isSeekingNow,
                     slideSeeking = slideSeeking,
                     slideTargetMs = slideSeekTargetMs,
                     onBackClick = onBackClick,
@@ -405,7 +410,7 @@ internal fun PlayerInteractiveLayer(
 
             // Thin edge progress line when portrait controls are hidden
             AnimatedVisibility(
-                visible = !isFullscreen && !controlsVisible && !slideSeeking,
+                visible = !isFullscreen && !showControlsLayer,
                 enter = fadeIn(tween(160)),
                 exit = fadeOut(tween(120)),
                 modifier = Modifier.align(Alignment.BottomCenter)
@@ -417,9 +422,9 @@ internal fun PlayerInteractiveLayer(
                 )
             }
 
-            // Centered M3 LoadingIndicator when buffering with controls hidden (without opening controls)
+            // Single centered M3 LoadingIndicator when buffering with controls hidden
             AnimatedVisibility(
-                visible = state.isBuffering && !controlsVisible && !slideSeeking,
+                visible = state.isBuffering && !showControlsLayer && activeHud == GestureHudType.None,
                 enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.85f, animationSpec = tween(150)),
                 exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.85f, animationSpec = tween(150)),
                 modifier = Modifier.align(Alignment.Center)
@@ -541,12 +546,23 @@ private fun PrebufferStartOverlay(
     isSearchingStreams: Boolean,
     isPrepared: Boolean,
     isFullscreen: Boolean,
+    mediaType: String?,
     glassContainer: PlayerGlassContainer,
     onBackClick: () -> Unit,
     onStartPlayback: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.secondary
+    val startMediaIcon = remember(mediaType) {
+        val norm = mediaType.orEmpty().lowercase()
+        when {
+            norm.contains("anime") -> PlayerIcons.Anime
+            norm.contains("live") || norm.contains("channel") -> PlayerIcons.Live
+            norm.contains("tv") || norm.contains("series") || norm.contains("show") || norm.contains("drama") -> PlayerIcons.Tv
+            norm.contains("movie") || norm.contains("film") -> PlayerIcons.Movie
+            else -> PlayerIcons.Play
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -671,20 +687,12 @@ private fun PrebufferStartOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(accent),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(
-                                    imageVector = PlayerIcons.Play,
-                                    contentDescription = "Start playing",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
+                            Icon(
+                                imageVector = startMediaIcon,
+                                contentDescription = "Start playing",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp)
+                            )
 
                             Text(
                                 text = "Tap to start playing",
@@ -803,6 +811,7 @@ private fun ActiveControlsHud(
     hasEpisodes: Boolean,
     hasServers: Boolean,
     glassContainer: PlayerGlassContainer,
+    hideChromeForSeek: Boolean,
     slideSeeking: Boolean,
     slideTargetMs: Long,
     onBackClick: () -> Unit,
@@ -828,15 +837,31 @@ private fun ActiveControlsHud(
         else -> state.currentPositionMs.coerceAtLeast(0L)
     }
 
+    val headerTitle = remember(state.activeSource) {
+        val rawTitle = state.activeSource?.title?.trim().orEmpty()
+        val rawEp = state.activeSource?.episodeLabel?.trim().orEmpty()
+        val hasRealEp = rawEp.isNotBlank() &&
+            !rawEp.equals("Movie", ignoreCase = true) &&
+            !rawEp.equals("Offline", ignoreCase = true) &&
+            !rawEp.equals("Local File", ignoreCase = true)
+        if (hasRealEp) rawEp else rawTitle
+    }
+
+    val chromeAlpha by animateFloatAsState(
+        targetValue = if (hideChromeForSeek) 0f else 1f,
+        animationSpec = tween(140),
+        label = "hud_chrome_alpha"
+    )
+
     BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.Black.copy(alpha = 0.68f),
-                        0.32f to Color.Black.copy(alpha = 0.14f),
-                        0.68f to Color.Black.copy(alpha = 0.14f),
+                        0.0f to Color.Black.copy(alpha = if (hideChromeForSeek) 0.12f else 0.68f),
+                        0.32f to Color.Black.copy(alpha = if (hideChromeForSeek) 0.04f else 0.14f),
+                        0.68f to Color.Black.copy(alpha = if (hideChromeForSeek) 0.04f else 0.14f),
                         1.0f to Color.Black.copy(alpha = 0.78f)
                     )
                 )
@@ -848,197 +873,199 @@ private fun ActiveControlsHud(
         val landscapeBarWidth = (maxWidth * 0.88f).coerceIn(280.dp, 860.dp)
 
         // Top Bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .then(
-                    if (isFullscreen) {
-                        Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
-                    } else {
-                        Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
-                    }
-                ),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBackClick,
+        if (!hideChromeForSeek) {
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("player_controls_back_button")
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .graphicsLayer { alpha = chromeAlpha }
+                    .then(
+                        if (isFullscreen) {
+                            Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                        } else {
+                            Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                        }
+                    ),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = PlayerIcons.ChevronBack,
-                    contentDescription = if (isFullscreen) {
-                        "Exit fullscreen"
-                    } else {
-                        "Back"
-                    },
-                    tint = Color.White,
-                    modifier = Modifier.size(topIconSize)
-                )
-            }
-
-            if (isFullscreen) {
-                Column(
+                IconButton(
+                    onClick = onBackClick,
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 6.dp)
+                        .size(48.dp)
+                        .testTag("player_controls_back_button")
                 ) {
-                    Text(
-                        text = state.activeSource?.title.orEmpty(),
-                        color = Color.White,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Icon(
+                        imageVector = PlayerIcons.ChevronBack,
+                        contentDescription = if (isFullscreen) {
+                            "Exit fullscreen"
+                        } else {
+                            "Back"
+                        },
+                        tint = Color.White,
+                        modifier = Modifier.size(topIconSize)
                     )
+                }
 
-                    val epMeta = listOfNotNull(
-                        state.activeSource?.episodeLabel?.takeIf { it.isNotBlank() },
-                        state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-                    ).joinToString(" · ")
-
-                    if (epMeta.isNotBlank()) {
+                if (isFullscreen) {
+                    val epMeta = state.activeSource?.episodeLabel?.trim().orEmpty().takeIf {
+                        it.isNotBlank() &&
+                            !it.equals("Movie", ignoreCase = true) &&
+                            !it.equals("Offline", ignoreCase = true) &&
+                            !it.equals("Local File", ignoreCase = true)
+                    }.orEmpty()
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp)
+                    ) {
                         Text(
-                            text = epMeta,
-                            color = Color.White.copy(alpha = 0.76f),
-                            fontSize = 11.5.sp,
+                            text = state.activeSource?.title.orEmpty(),
+                            color = Color.White,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+
+                        if (epMeta.isNotBlank()) {
+                            Text(
+                                text = epMeta,
+                                color = Color.White.copy(alpha = 0.78f),
+                                fontSize = 12.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
-                }
 
-                IconButton(
-                    onClick = onToggleLock,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("player_fullscreen_lock_button")
-                ) {
-                    Icon(
-                        imageVector = PlayerIcons.LockOpen,
-                        contentDescription = "Lock screen",
-                        tint = Color.White,
-                        modifier = Modifier.size((topIconSize.value * 0.88f).dp)
+                    IconButton(
+                        onClick = onToggleLock,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("player_fullscreen_lock_button")
+                    ) {
+                        Icon(
+                            imageVector = PlayerIcons.LockOpen,
+                            contentDescription = "Lock screen",
+                            tint = Color.White,
+                            modifier = Modifier.size((topIconSize.value * 0.88f).dp)
+                        )
+                    }
+                } else {
+                    Text(
+                        text = headerTitle,
+                        color = Color.White.copy(alpha = 0.92f),
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
                     )
-                }
-            } else {
-                val srcLabel = listOfNotNull(
-                    state.activeSource?.episodeLabel?.takeIf { it.isNotBlank() },
-                    state.activeSource?.qualityLabel?.takeIf { it.isNotBlank() }
-                ).joinToString(" · ")
 
-                Text(
-                    text = srcLabel,
-                    color = Color.White.copy(alpha = 0.86f),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 4.dp)
-                )
-
-                IconButton(
-                    onClick = onOpenSettings,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("player_portrait_settings_button")
-                ) {
-                    Icon(
-                        imageVector = PlayerIcons.Tune,
-                        contentDescription = "Player menu",
-                        tint = Color.White,
-                        modifier = Modifier.size((topIconSize.value * 0.90f).dp)
-                    )
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("player_portrait_settings_button")
+                    ) {
+                        Icon(
+                            imageVector = PlayerIcons.Tune,
+                            contentDescription = "Player menu",
+                            tint = Color.White,
+                            modifier = Modifier.size((topIconSize.value * 0.90f).dp)
+                        )
+                    }
                 }
             }
         }
 
-        // Centered Play / Pause / Replay / Loading control (no -10s/+10s center clutter)
-        val playInteraction = remember { MutableInteractionSource() }
-        val playPressed by playInteraction.collectIsPressedAsState()
-        val playScale by animateFloatAsState(
-            targetValue = if (playPressed) 0.84f else 1f,
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium
-            ),
-            label = "play_scale"
-        )
+        // Centered Play / Pause / Replay / Loading control
+        if (!hideChromeForSeek) {
+            val playInteraction = remember { MutableInteractionSource() }
+            val playPressed by playInteraction.collectIsPressedAsState()
+            val playScale by animateFloatAsState(
+                targetValue = if (playPressed) 0.84f else 1f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                ),
+                label = "play_scale"
+            )
 
-        val centerStateKey = when {
-            state.isBuffering -> 0
-            state.hasEnded -> 1
-            state.isPlaying -> 2
-            else -> 3
-        }
+            val centerStateKey = when {
+                state.isBuffering -> 0
+                state.hasEnded -> 1
+                state.isPlaying -> 2
+                else -> 3
+            }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .size(82.dp)
-                .graphicsLayer {
-                    scaleX = playScale
-                    scaleY = playScale
-                }
-                .clickable(
-                    interactionSource = playInteraction,
-                    indication = ripple(
-                        bounded = false,
-                        radius = 42.dp,
-                        color = Color.White
-                    ),
-                    onClick = { onTogglePlayPause() }
-                )
-                .testTag("player_play_pause_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            AnimatedContent(
-                targetState = centerStateKey,
-                transitionSpec = {
-                    (
-                        scaleIn(
-                            initialScale = 0.72f,
-                            animationSpec = tween(150)
-                        ) + fadeIn(tween(150))
-                    ) togetherWith (
-                        scaleOut(
-                            targetScale = 0.72f,
-                            animationSpec = tween(120)
-                        ) + fadeOut(tween(120))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(82.dp)
+                    .graphicsLayer {
+                        scaleX = playScale
+                        scaleY = playScale
+                        alpha = chromeAlpha
+                    }
+                    .clickable(
+                        interactionSource = playInteraction,
+                        indication = ripple(
+                            bounded = false,
+                            radius = 42.dp,
+                            color = Color.White
+                        ),
+                        onClick = { onTogglePlayPause() }
                     )
-                },
-                label = "play_pause_morph"
-            ) { mode ->
-                when (mode) {
-                    0 -> SnoraLoadingIndicator(
-                        color = Color.White,
-                        modifier = Modifier.size((playIconSize.value * 0.82f).dp)
-                    )
+                    .testTag("player_play_pause_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                AnimatedContent(
+                    targetState = centerStateKey,
+                    transitionSpec = {
+                        (
+                            scaleIn(
+                                initialScale = 0.72f,
+                                animationSpec = tween(150)
+                            ) + fadeIn(tween(150))
+                        ) togetherWith (
+                            scaleOut(
+                                targetScale = 0.72f,
+                                animationSpec = tween(120)
+                            ) + fadeOut(tween(120))
+                        )
+                    },
+                    label = "play_pause_morph"
+                ) { mode ->
+                    when (mode) {
+                        0 -> SnoraLoadingIndicator(
+                            color = Color.White,
+                            modifier = Modifier.size((playIconSize.value * 0.82f).dp)
+                        )
 
-                    1 -> Icon(
-                        imageVector = PlayerIcons.Refresh,
-                        contentDescription = "Replay",
-                        tint = Color.White,
-                        modifier = Modifier.size(playIconSize)
-                    )
+                        1 -> Icon(
+                            imageVector = PlayerIcons.Refresh,
+                            contentDescription = "Replay",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
 
-                    2 -> Icon(
-                        imageVector = PlayerIcons.Pause,
-                        contentDescription = "Pause",
-                        tint = Color.White,
-                        modifier = Modifier.size(playIconSize)
-                    )
+                        2 -> Icon(
+                            imageVector = PlayerIcons.Pause,
+                            contentDescription = "Pause",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
 
-                    else -> Icon(
-                        imageVector = PlayerIcons.Play,
-                        contentDescription = "Play",
-                        tint = Color.White,
-                        modifier = Modifier.size(playIconSize)
-                    )
+                        else -> Icon(
+                            imageVector = PlayerIcons.Play,
+                            contentDescription = "Play",
+                            tint = Color.White,
+                            modifier = Modifier.size(playIconSize)
+                        )
+                    }
                 }
             }
         }
@@ -1090,57 +1117,62 @@ private fun ActiveControlsHud(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(
-                        10.dp,
-                        Alignment.CenterHorizontally
-                    ),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    LandscapeBottomActionButton(
-                        icon = PlayerIcons.Tune,
-                        label = "Adjust",
-                        tag = "player_landscape_adjust_button",
-                        glassContainer = glassContainer,
-                        onClick = onOpenSettings
-                    )
-
-                    if (hasServers) {
+                if (!hideChromeForSeek) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .graphicsLayer { alpha = chromeAlpha },
+                        horizontalArrangement = Arrangement.spacedBy(
+                            10.dp,
+                            Alignment.CenterHorizontally
+                        ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         LandscapeBottomActionButton(
-                            icon = PlayerIcons.Servers,
-                            label = "Server",
-                            tag = "player_landscape_servers_button",
+                            icon = PlayerIcons.Tune,
+                            label = "Adjust",
+                            tag = "player_landscape_adjust_button",
                             glassContainer = glassContainer,
-                            onClick = onOpenServers
+                            onClick = onOpenSettings
+                        )
+
+                        if (hasServers) {
+                            LandscapeBottomActionButton(
+                                icon = PlayerIcons.Servers,
+                                label = "Server",
+                                tag = "player_landscape_servers_button",
+                                glassContainer = glassContainer,
+                                onClick = onOpenServers
+                            )
+                        }
+
+                        if (hasEpisodes) {
+                            LandscapeBottomActionButton(
+                                icon = PlayerIcons.Episodes,
+                                label = "Episode",
+                                tag = "player_landscape_episodes_button",
+                                glassContainer = glassContainer,
+                                onClick = onOpenEpisodes
+                            )
+                        }
+
+                        LandscapeBottomActionButton(
+                            icon = PlayerIcons.AspectRatio,
+                            label = state.resizeMode.label,
+                            tag = "player_resize_mode_button",
+                            glassContainer = glassContainer,
+                            onClick = onCycleResizeMode
                         )
                     }
-
-                    if (hasEpisodes) {
-                        LandscapeBottomActionButton(
-                            icon = PlayerIcons.Episodes,
-                            label = "Episode",
-                            tag = "player_landscape_episodes_button",
-                            glassContainer = glassContainer,
-                            onClick = onOpenEpisodes
-                        )
-                    }
-
-                    LandscapeBottomActionButton(
-                        icon = PlayerIcons.AspectRatio,
-                        label = state.resizeMode.label,
-                        tag = "player_resize_mode_button",
-                        glassContainer = glassContainer,
-                        onClick = onCycleResizeMode
-                    )
                 }
             }
         } else {
-            // YouTube-style portrait bottom HUD: "current / total" + fullscreen above, seekbar flush on bottom edge
+            // Portrait bottom HUD: timers + fullscreen tight above seekbar
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
+                    .align(Alignment.BottomCenter),
+                verticalArrangement = Arrangement.spacedBy((-8).dp)
             ) {
                 Row(
                     modifier = Modifier
@@ -1173,18 +1205,20 @@ private fun ActiveControlsHud(
 
                     Spacer(modifier = Modifier.weight(1f))
 
-                    IconButton(
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier
-                            .size(44.dp)
-                            .testTag("player_enter_fullscreen_button")
-                    ) {
-                        Icon(
-                            imageVector = PlayerIcons.Fullscreen,
-                            contentDescription = "Enter fullscreen",
-                            tint = Color.White,
-                            modifier = Modifier.size((topIconSize.value * 0.90f).dp)
-                        )
+                    if (!hideChromeForSeek) {
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("player_enter_fullscreen_button")
+                        ) {
+                            Icon(
+                                imageVector = PlayerIcons.Fullscreen,
+                                contentDescription = "Enter fullscreen",
+                                tint = Color.White,
+                                modifier = Modifier.size((topIconSize.value * 0.90f).dp)
+                            )
+                        }
                     }
                 }
 

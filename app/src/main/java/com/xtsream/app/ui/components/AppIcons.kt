@@ -840,7 +840,7 @@ object AppIcons {
 
     val Tune: ImageVector by lazy {
         icon("Tune", viewport = 12f) {
-            group(rotate = 45f, pivotX = 6f, pivotY = 6f) {
+            group(rotate = 90f, pivotX = 6f, pivotY = 6f) {
                 svgStroke("M7,7 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0", width = 1.0f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
                 svgStroke("M2,5 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0", width = 1.0f, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
                 svgStroke("M3.5.5v1m0 7v3m5-11v3m0 7v1", width = 1.0f)
@@ -1167,6 +1167,16 @@ object AppIcons {
                 reflectiveCurveTo(14.55f, 17f, 14f, 17f)
                 close()
             }
+        }
+    }
+
+    fun mediaTypeIcon(type: String?): ImageVector {
+        val norm = type?.trim()?.lowercase().orEmpty()
+        return when {
+            norm.contains("anime") || norm.contains("ova") || norm.contains("ona") -> Anime
+            norm.contains("live") || norm.contains("tv_channel") -> Live
+            norm.contains("tv") || norm.contains("series") || norm.contains("show") || norm.contains("drama") || norm.contains("cartoon") -> Tv
+            else -> Movie
         }
     }
 }

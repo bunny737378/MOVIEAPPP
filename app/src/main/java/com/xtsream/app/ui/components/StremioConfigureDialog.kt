@@ -148,16 +148,21 @@ fun StremioConfigureDialog(
             }
 
             if (isLoading) {
-                LinearProgressIndicator(
-                    progress = { (loadProgress / 100f).coerceIn(0.05f, 1f) },
-                    color = AppColors.Primary,
-                    trackColor = AppColors.SurfaceCard,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(2.5.dp)
-                )
+                        .padding(vertical = 4.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(
+                        color = AppColors.Primary,
+                        trackColor = AppColors.SurfaceCard,
+                        strokeWidth = 2.dp,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             } else {
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+                Spacer(modifier = Modifier.height(1.dp))
             }
 
             Box(

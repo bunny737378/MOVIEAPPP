@@ -85,7 +85,6 @@ object HlsPlaylistParser {
         if (!probe.isPlaylist || !playlistText.contains("#EXTM3U", ignoreCase = true)) {
             val len = if (probe.contentLength > 0L) probe.contentLength else probeContentLength(client, finalUrl, server.headers)
             val fallbackLabel = server.qualityLabel.ifBlank { "Original" }
-            val fallbackAudio = server.audioTag?.takeIf { it.isNotBlank() } ?: "Default Audio"
             return@withContext StreamInspectionResult(
                 isHls = false,
                 resolvedUrl = finalUrl,
@@ -98,21 +97,14 @@ object HlsPlaylistParser {
                         url = finalUrl
                     )
                 ),
-                audioOptions = listOf(
-                    HlsAudioOption(
-                        id = "default_audio",
-                        label = fallbackAudio,
-                        url = null,
-                        isDefault = true
-                    )
-                ),
+                audioOptions = emptyList(),
                 subtitleOptions = mergedExternalSubs,
                 contentLengthBytes = len
             )
         }
 
         if (!playlistText.contains("#EXT-X-STREAM-INF", ignoreCase = true)) {
-            // Single media playlist (no master variants)
+            // Single media playlist (muxed audio, no separate multi-stream audio selector)
             val parsedMedia = parseMediaPlaylist(playlistText, finalUrl)
             val estLabel = server.qualityLabel.ifBlank { "Original" }
             val segDetail = if (parsedMedia.segments.isNotEmpty()) "${parsedMedia.segments.size} segments" else null
@@ -127,13 +119,7 @@ object HlsPlaylistParser {
                         url = finalUrl
                     )
                 ),
-                audioOptions = listOf(
-                    HlsAudioOption(
-                        id = "muxed_audio",
-                        label = server.audioTag?.takeIf { it.isNotBlank() } ?: "Default (Muxed)",
-                        isDefault = true
-                    )
-                ),
+                audioOptions = emptyList(),
                 subtitleOptions = mergedExternalSubs
             )
         }
@@ -261,15 +247,7 @@ object HlsPlaylistParser {
                 )
             }
 
-        val dedupAudio = audioOptions.distinctBy { "${it.label}_${it.url}" }.ifEmpty {
-            listOf(
-                HlsAudioOption(
-                    id = "muxed_audio",
-                    label = server.audioTag?.takeIf { it.isNotBlank() } ?: "Default (Muxed)",
-                    isDefault = true
-                )
-            )
-        }
+        val dedupAudio = audioOptions.distinctBy { "${it.label}_${it.url}" }
 
         val allSubs = (hlsSubs + mergedExternalSubs).distinctBy { it.url.trim() }
 

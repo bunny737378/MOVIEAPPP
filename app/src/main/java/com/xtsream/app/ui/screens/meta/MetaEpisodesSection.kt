@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,111 +48,108 @@ import com.xtsream.provider.data.MetaSeasonGroup
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 @Composable
-internal fun MetaSeasonsAndEpisodesHeader(
-    seasons: List<MetaSeasonGroup>,
-    selectedSeasonIndex: Int,
+internal fun MetaEpisodesHeader(
     episodeCount: Int,
     rawChunksCount: Int,
     selectedRangeIndex: Int,
     chunkSize: Int,
     episodeLayout: EpisodeLayoutMode,
-    onSelectSeason: (Int) -> Unit,
     onOpenRangePicker: () -> Unit,
     onToggleLayout: () -> Unit
 ) {
-    Column(
+    // Episodes header: Left label + count; Right Range pill (when > 50 eps) + layout toggle
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(top = 6.dp)
+            .padding(horizontal = 16.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        // Horizontal scrollable fully-curved Season pills directly below action buttons
-        if (seasons.size > 1) {
-            LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("meta_seasons_row")
-            ) {
-                itemsIndexed(seasons, key = { idx, s -> "season_pill_${idx}_${s.seasonNumber}_${s.displayName}" }) { idx, season ->
-                    val selected = idx == selectedSeasonIndex
-                    Box(
-                        modifier = Modifier
-                            .heightIn(min = 36.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
-                            .clickable { onSelectSeason(idx) }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                            .testTag("meta_season_pill_$idx"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = season.displayName,
-                            color = if (selected) AppColors.OnPrimary else AppColors.TextPrimary,
-                            fontSize = 13.sp,
-                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-            }
-            Spacer(modifier = Modifier.height(10.dp))
+        Text(
+            text = "Episodes",
+            color = AppColors.TextPrimary,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "$episodeCount",
+            color = AppColors.TextMuted,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
+
+        Spacer(modifier = Modifier.weight(1f))
+
+        if (rawChunksCount > 1) {
+            val start = selectedRangeIndex * chunkSize + 1
+            val end = minOf((selectedRangeIndex + 1) * chunkSize, episodeCount)
+            MetaRangeChipButton(
+                label = formatRangeLabel(start, end),
+                onClick = onOpenRangePicker
+            )
+            Spacer(modifier = Modifier.width(6.dp))
         }
 
-        // Episodes header: Left label + count; Right Range pill (when > 50 eps) + layout toggle
-        Row(
+        IconButton(
+            onClick = onToggleLayout,
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .size(40.dp)
+                .testTag("meta_episodes_layout_toggle")
         ) {
-            Text(
-                text = "Episodes",
-                color = AppColors.TextPrimary,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold
+            Icon(
+                imageVector = if (episodeLayout == EpisodeLayoutMode.Detailed) {
+                    AppIcons.ViewAgenda
+                } else {
+                    AppIcons.GridView
+                },
+                contentDescription = "Switch episode layout",
+                tint = AppColors.TextPrimary,
+                modifier = Modifier.size(20.dp)
             )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = "$episodeCount",
-                color = AppColors.TextMuted,
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Medium
-            )
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.weight(1f))
-
-            if (rawChunksCount > 1) {
-                val start = selectedRangeIndex * chunkSize + 1
-                val end = minOf((selectedRangeIndex + 1) * chunkSize, episodeCount)
-                MetaRangeChipButton(
-                    label = formatRangeLabel(start, end),
-                    onClick = onOpenRangePicker
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-            }
-
-            IconButton(
-                onClick = onToggleLayout,
+@Composable
+internal fun MetaSeasonsRow(
+    seasons: List<MetaSeasonGroup>,
+    selectedSeasonIndex: Int,
+    onSelectSeason: (Int) -> Unit
+) {
+    if (seasons.size <= 1) return
+    LazyRow(
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 4.dp)
+            .testTag("meta_seasons_row")
+    ) {
+        itemsIndexed(seasons, key = { idx, s -> "season_pill_${idx}_${s.seasonNumber}_${s.displayName}" }) { idx, season ->
+            val selected = idx == selectedSeasonIndex
+            Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .testTag("meta_episodes_layout_toggle")
+                    .heightIn(min = 36.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
+                    .clickable { onSelectSeason(idx) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("meta_season_pill_$idx"),
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = if (episodeLayout == EpisodeLayoutMode.Detailed) {
-                        AppIcons.ViewAgenda
-                    } else {
-                        AppIcons.GridView
-                    },
-                    contentDescription = "Switch episode layout",
-                    tint = AppColors.TextPrimary,
-                    modifier = Modifier.size(20.dp)
+                Text(
+                    text = season.displayName,
+                    color = if (selected) AppColors.OnPrimary else AppColors.TextPrimary,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -195,6 +193,7 @@ internal fun DetailedEpisodeRow(
     episode: MetaEpisodeItem,
     fallbackPoster: String?,
     headers: Map<String, String>,
+    mediaType: String? = null,
     isActive: Boolean = false,
     downloadItem: DownloadItem? = null,
     onDownloadClick: (() -> Unit)? = null,
@@ -212,6 +211,8 @@ internal fun DetailedEpisodeRow(
     val canPreview = onLongHoldPreview != null && !episode.description.isNullOrBlank() && hasDescriptionOverflow
     val haptic = LocalHapticFeedback.current
     val touchSlop = LocalViewConfiguration.current.touchSlop
+    val currentOnClick by rememberUpdatedState(onClick)
+    val currentOnHold by rememberUpdatedState(onLongHoldPreview)
 
     Column(
         modifier = Modifier
@@ -224,10 +225,10 @@ internal fun DetailedEpisodeRow(
                         var cancelledByMove = false
                         val timerJob = if (canPreview) {
                             launch {
-                                delay(1000L)
+                                delay(550L)
                                 holdTriggered = true
                                 haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onLongHoldPreview?.invoke(episode)
+                                currentOnHold?.invoke(episode)
                             }
                         } else null
 
@@ -239,11 +240,13 @@ internal fun DetailedEpisodeRow(
                                 if (holdTriggered) {
                                     change?.consume()
                                 } else if (!cancelledByMove && change != null && !change.isConsumed) {
-                                    onClick()
+                                    currentOnClick()
                                 }
                                 break
                             }
-                            if (change.positionChange().getDistance() > touchSlop) {
+                            val movedFar = (change.position - down.position).getDistance() > touchSlop ||
+                                change.positionChange().getDistance() > touchSlop
+                            if (change.isConsumed || movedFar) {
                                 cancelledByMove = true
                                 timerJob?.cancel()
                                 break
@@ -267,6 +270,7 @@ internal fun DetailedEpisodeRow(
                 hasSub = episode.hasSub,
                 hasDub = episode.hasDub,
                 isDownloaded = downloadItem?.status == DownloadStatus.COMPLETED,
+                mediaType = mediaType,
                 notchBgColor = AppColors.Background,
                 modifier = Modifier.width(138.dp)
             )
@@ -334,9 +338,7 @@ internal fun DetailedEpisodeRow(
                     Icon(
                         imageVector = AppIcons.Download,
                         contentDescription = "Download episode",
-                        tint = if (downloadItem?.status == DownloadStatus.COMPLETED) {
-                            AppColors.Success
-                        } else if (isDownloading) {
+                        tint = if (isDownloading) {
                             AppColors.Accent
                         } else {
                             AppColors.TextSecondary
@@ -372,13 +374,21 @@ internal fun EpisodeNumberGridRow(
     rowEpisodes: List<MetaEpisodeItem>,
     fallbackPoster: String?,
     headers: Map<String, String>,
+    metaUrl: String,
+    downloadByMediaKey: Map<String, DownloadItem>,
     activeEpisodeData: String? = null,
+    onDownloadClick: ((MetaEpisodeItem) -> Unit)? = null,
     onLongHoldPreview: ((MetaEpisodeItem) -> Unit)? = null,
     onEpisodeClick: (MetaEpisodeItem) -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val touchSlop = LocalViewConfiguration.current.touchSlop
+    val viewConfig = LocalViewConfiguration.current
+    val touchSlop = viewConfig.touchSlop
+    val doubleTapTimeoutMs = viewConfig.doubleTapTimeoutMillis.coerceIn(180L, 260L)
+    val currentOnEpisodeClick by rememberUpdatedState(onEpisodeClick)
+    val currentOnDownloadClick by rememberUpdatedState(onDownloadClick)
+    val currentOnHold by rememberUpdatedState(onLongHoldPreview)
 
     Row(
         modifier = Modifier
@@ -388,6 +398,8 @@ internal fun EpisodeNumberGridRow(
     ) {
         rowEpisodes.forEach { ep ->
             val isActive = activeEpisodeData != null && ep.data == activeEpisodeData
+            val epDownload = downloadByMediaKey["ep::$metaUrl::${ep.data}"]
+            val isDownloaded = epDownload?.status == DownloadStatus.COMPLETED
             val thumbUrl = ep.posterUrl ?: fallbackPoster
             val canPreview = onLongHoldPreview != null && !ep.description.isNullOrBlank()
 
@@ -396,8 +408,8 @@ internal fun EpisodeNumberGridRow(
                     .weight(1f)
                     .height(44.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(if (isActive) AppColors.Accent else AppColors.SurfaceCard)
-                    .pointerInput(ep.data, canPreview) {
+                    .background(AppColors.SurfaceCard)
+                    .pointerInput(ep.data, canPreview, onDownloadClick != null) {
                         coroutineScope {
                             awaitEachGesture {
                                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -405,13 +417,14 @@ internal fun EpisodeNumberGridRow(
                                 var cancelledByMove = false
                                 val timerJob = if (canPreview) {
                                     launch {
-                                        delay(1000L)
+                                        delay(550L)
                                         holdTriggered = true
                                         haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onLongHoldPreview?.invoke(ep)
+                                        currentOnHold?.invoke(ep)
                                     }
                                 } else null
 
+                                var releasedCleanly = false
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id }
@@ -420,17 +433,52 @@ internal fun EpisodeNumberGridRow(
                                         if (holdTriggered) {
                                             change?.consume()
                                         } else if (!cancelledByMove && change != null && !change.isConsumed) {
-                                            onEpisodeClick(ep)
+                                            releasedCleanly = true
                                         }
                                         break
                                     }
-                                    if (change.positionChange().getDistance() > touchSlop) {
+                                    val movedFar = (change.position - down.position).getDistance() > touchSlop ||
+                                        change.positionChange().getDistance() > touchSlop
+                                    if (change.isConsumed || movedFar) {
                                         cancelledByMove = true
                                         timerJob?.cancel()
                                         break
                                     }
                                     if (holdTriggered) {
                                         change.consume()
+                                    }
+                                }
+
+                                if (releasedCleanly) {
+                                    val dlHandler = currentOnDownloadClick
+                                    if (dlHandler == null) {
+                                        currentOnEpisodeClick(ep)
+                                    } else {
+                                        val secondDown = withTimeoutOrNull(doubleTapTimeoutMs) {
+                                            awaitFirstDown(requireUnconsumed = false)
+                                        }
+                                        if (secondDown == null) {
+                                            currentOnEpisodeClick(ep)
+                                        } else {
+                                            var secondCancelled = false
+                                            while (true) {
+                                                val ev2 = awaitPointerEvent()
+                                                val ch2 = ev2.changes.firstOrNull { it.id == secondDown.id }
+                                                if (ch2 == null || !ch2.pressed) {
+                                                    if (!secondCancelled && ch2 != null && !ch2.isConsumed) {
+                                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                        dlHandler(ep)
+                                                    }
+                                                    break
+                                                }
+                                                val moved2 = (ch2.position - secondDown.position).getDistance() > touchSlop ||
+                                                    ch2.positionChange().getDistance() > touchSlop
+                                                if (ch2.isConsumed || moved2) {
+                                                    secondCancelled = true
+                                                    break
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -454,19 +502,28 @@ internal fun EpisodeNumberGridRow(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .background(
-                                if (isActive) AppColors.Accent.copy(alpha = 0.70f)
-                                else AppColors.Background.copy(alpha = 0.56f)
-                            )
+                            .background(AppColors.Background.copy(alpha = 0.56f))
                     )
                 }
 
                 Text(
                     text = "${ep.number ?: "?"}",
-                    color = if (isActive) Color.White else AppColors.TextPrimary,
+                    color = if (isActive) AppColors.Accent else AppColors.TextPrimary,
                     fontSize = 14.sp,
                     fontWeight = if (isActive) FontWeight.Bold else FontWeight.SemiBold
                 )
+
+                if (isDownloaded) {
+                    Icon(
+                        imageVector = AppIcons.Downloaded,
+                        contentDescription = "Downloaded",
+                        tint = AppColors.TextSecondary,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(4.dp)
+                            .size(12.dp)
+                    )
+                }
             }
         }
         repeat(5 - rowEpisodes.size) {

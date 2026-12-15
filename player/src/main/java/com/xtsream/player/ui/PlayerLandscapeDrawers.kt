@@ -73,7 +73,9 @@ import coil3.request.ImageRequest
 import coil3.request.crossfade
 import com.xtsream.player.model.PlayerEpisodeEntry
 import com.xtsream.player.model.PlayerServerEntry
+import com.xtsream.player.model.PlayerSubtitleCue
 import com.xtsream.player.model.PlayerUiState
+import java.util.Locale
 
 typealias PlayerGlassContainer = @Composable (
     modifier: Modifier,
@@ -100,6 +102,8 @@ internal fun PlayerLandscapeAdjustDrawer(
     onSelectVideoTrack: (String?) -> Unit,
     onSelectAudioTrack: (String) -> Unit,
     onSelectSubtitleTrack: (String?) -> Unit,
+    onShiftSubtitleDelay: (Long) -> Unit,
+    onSetSubtitleDelay: (Long) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -217,20 +221,9 @@ internal fun PlayerLandscapeAdjustDrawer(
                                         icon = PlayerIcons.SubtitlesOn,
                                         label = "Caption",
                                         value = currentCaptionLabel,
-                                        showChevron = hasMultiSubtitles,
+                                        showChevron = true,
                                         enabled = true,
-                                        onClick = {
-                                            if (hasMultiSubtitles) {
-                                                submenu = AdjustSubmenu.Caption
-                                            } else {
-                                                val single = state.subtitleTracks.first()
-                                                if (state.subtitlesEnabled && state.selectedSubtitleTrackId != null) {
-                                                    onSelectSubtitleTrack(null)
-                                                } else {
-                                                    onSelectSubtitleTrack(single.id)
-                                                }
-                                            }
-                                        }
+                                        onClick = { submenu = AdjustSubmenu.Caption }
                                     )
                                 }
                                 AdjustRootRow(
@@ -290,6 +283,17 @@ internal fun PlayerLandscapeAdjustDrawer(
                             }
 
                             AdjustSubmenu.Caption -> {
+                                SubtitleSyncPanel(
+                                    delayMs = state.subtitleDelayMs,
+                                    currentPositionMs = state.currentPositionMs,
+                                    cues = state.subtitleCues,
+                                    onShiftDelay = onShiftSubtitleDelay,
+                                    onSetDelay = onSetSubtitleDelay,
+                                    textPrimary = Color.White,
+                                    textSecondary = Color.White.copy(alpha = 0.72f),
+                                    accent = accent,
+                                    surfaceTint = Color.White.copy(alpha = 0.11f)
+                                )
                                 AdjustOptionRow(
                                     title = "Off",
                                     subtitle = "Hide subtitles",
@@ -521,7 +525,6 @@ private fun PlayerNotchedEpisodeThumb(
     contentDescription: String,
     context: android.content.Context
 ) {
-    val notchBg = Color(0xFF1A1B20)
     val shape = RoundedCornerShape(10.dp)
     val pairedSubDub = hasSub && hasDub
     val subShape = if (pairedSubDub) {
@@ -541,147 +544,172 @@ private fun PlayerNotchedEpisodeThumb(
         )
     } else RoundedCornerShape(50)
 
+    val hasRating = !score.isNullOrBlank()
+    val hasEp = episodeNumber != null
+    val hasSubDub = hasSub || hasDub
+
     Box(
         modifier = Modifier
             .width(138.dp)
             .height(78.dp)
-            .clip(shape)
-            .background(Color(0xFF23252C)),
-        contentAlignment = Alignment.Center
     ) {
-        if (!thumbnailUrl.isNullOrBlank()) {
-            val req = remember(thumbnailUrl, headers) {
-                ImageRequest.Builder(context)
-                    .data(thumbnailUrl)
-                    .crossfade(true)
-                    .apply {
-                        if (headers.isNotEmpty()) {
-                            val nh = NetworkHeaders.Builder().apply {
-                                headers.forEach { (k, v) ->
-                                    if (k.isNotBlank() && v.isNotBlank()) set(k, v)
-                                }
-                            }.build()
-                            httpHeaders(nh)
-                        }
+        // Offscreen image box with genuine transparent DstOut corner cutouts so glass drawer shows through
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(shape)
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    val rOuter = 9.dp.toPx()
+                    if (hasRating) {
+                        val cw = 44.dp.toPx()
+                        val ch = 22.dp.toPx()
+                        drawRoundRect(
+                            color = Color.Black,
+                            topLeft = androidx.compose.ui.geometry.Offset(size.width - cw, -rOuter),
+                            size = androidx.compose.ui.geometry.Size(cw + rOuter, ch + rOuter),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rOuter, rOuter),
+                            blendMode = BlendMode.DstOut
+                        )
                     }
-                    .build()
+                    if (hasEp) {
+                        val cw = 44.dp.toPx()
+                        val ch = 21.dp.toPx()
+                        drawRoundRect(
+                            color = Color.Black,
+                            topLeft = androidx.compose.ui.geometry.Offset(-rOuter, size.height - ch),
+                            size = androidx.compose.ui.geometry.Size(cw + rOuter, ch + rOuter),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rOuter, rOuter),
+                            blendMode = BlendMode.DstOut
+                        )
+                    }
+                    if (hasSubDub) {
+                        val cw = if (pairedSubDub) 60.dp.toPx() else 34.dp.toPx()
+                        val ch = 21.dp.toPx()
+                        drawRoundRect(
+                            color = Color.Black,
+                            topLeft = androidx.compose.ui.geometry.Offset(size.width - cw, size.height - ch),
+                            size = androidx.compose.ui.geometry.Size(cw + rOuter, ch + rOuter),
+                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(rOuter, rOuter),
+                            blendMode = BlendMode.DstOut
+                        )
+                    }
+                }
+                .background(Color(0xFF23252C)),
+            contentAlignment = Alignment.Center
+        ) {
+            if (!thumbnailUrl.isNullOrBlank()) {
+                val req = remember(thumbnailUrl, headers) {
+                    ImageRequest.Builder(context)
+                        .data(thumbnailUrl)
+                        .crossfade(true)
+                        .apply {
+                            if (headers.isNotEmpty()) {
+                                val nh = NetworkHeaders.Builder().apply {
+                                    headers.forEach { (k, v) ->
+                                        if (k.isNotBlank() && v.isNotBlank()) set(k, v)
+                                    }
+                                }.build()
+                                httpHeaders(nh)
+                            }
+                        }
+                        .build()
+                }
+                AsyncImage(
+                    model = req,
+                    contentDescription = contentDescription,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
             }
-            AsyncImage(
-                model = req,
-                contentDescription = contentDescription,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier.fillMaxSize()
-            )
         }
 
-        // Top-right rating cutout
-        if (!score.isNullOrBlank()) {
-            Box(
+        // Top-right rating pill sitting inside transparent corner cutout
+        if (hasRating) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .background(
-                        color = notchBg,
-                        shape = RoundedCornerShape(bottomStart = 9.dp)
-                    )
-                    .padding(start = 5.dp, bottom = 5.dp, top = 2.dp, end = 2.dp)
+                    .padding(top = 2.dp, end = 2.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFFF5BE18))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xFFF5BE18))
-                        .padding(horizontal = 5.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    Icon(
-                        imageVector = PlayerStarIcon,
-                        contentDescription = null,
-                        tint = Color(0xFF161209),
-                        modifier = Modifier.size(8.dp)
-                    )
-                    Text(
-                        text = score,
-                        color = Color(0xFF161209),
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1
-                    )
-                }
+                Icon(
+                    imageVector = PlayerStarIcon,
+                    contentDescription = null,
+                    tint = Color(0xFF161209),
+                    modifier = Modifier.size(8.dp)
+                )
+                Text(
+                    text = score!!,
+                    color = Color(0xFF161209),
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1
+                )
             }
         }
 
-        // Bottom-left EP cutout
-        if (episodeNumber != null) {
+        // Bottom-left EP pill inside transparent corner cutout
+        if (hasEp) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .background(
-                        color = notchBg,
-                        shape = RoundedCornerShape(topEnd = 9.dp)
-                    )
-                    .padding(top = 5.dp, end = 5.dp, bottom = 2.dp, start = 2.dp)
+                    .padding(bottom = 2.dp, start = 2.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xFF2B2D36))
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(Color(0xFF2B2D36))
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = "EP $episodeNumber",
-                        color = Color.White,
-                        fontSize = 8.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1
-                    )
-                }
+                Text(
+                    text = "EP $episodeNumber",
+                    color = Color.White,
+                    fontSize = 8.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1
+                )
             }
         }
 
-        // Bottom-right Sub/Dub cutout with paired inner corners
-        if (hasSub || hasDub) {
-            Box(
+        // Bottom-right Sub/Dub Joined Pill Cluster inside transparent corner cutout
+        if (hasSubDub) {
+            Row(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .background(
-                        color = notchBg,
-                        shape = RoundedCornerShape(topStart = 9.dp)
-                    )
-                    .padding(top = 5.dp, start = 5.dp, bottom = 2.dp, end = 2.dp)
+                    .padding(bottom = 2.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    if (hasSub) {
-                        Box(
-                            modifier = Modifier
-                                .clip(subShape)
-                                .background(Color.White.copy(alpha = 0.92f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "SUB",
-                                color = Color(0xFF121215),
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
+                if (hasSub) {
+                    Box(
+                        modifier = Modifier
+                            .clip(subShape)
+                            .background(Color.White.copy(alpha = 0.92f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "SUB",
+                            color = Color(0xFF121215),
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
                     }
-                    if (hasDub) {
-                        Box(
-                            modifier = Modifier
-                                .clip(dubShape)
-                                .background(Color.White.copy(alpha = 0.92f))
-                                .padding(horizontal = 5.dp, vertical = 2.dp)
-                        ) {
-                            Text(
-                                text = "DUB",
-                                color = Color(0xFF121215),
-                                fontSize = 8.sp,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
+                }
+                if (hasDub) {
+                    Box(
+                        modifier = Modifier
+                            .clip(dubShape)
+                            .background(Color.White.copy(alpha = 0.92f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = "DUB",
+                            color = Color(0xFF121215),
+                            fontSize = 8.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
                     }
                 }
             }
@@ -1059,6 +1087,186 @@ private fun DrawerBadgePill(
             color = fg,
             fontSize = 9.5.sp,
             fontWeight = FontWeight.Bold,
+            maxLines = 1
+        )
+    }
+}
+
+@Composable
+internal fun SubtitleSyncPanel(
+    delayMs: Long,
+    currentPositionMs: Long,
+    cues: List<PlayerSubtitleCue>,
+    onShiftDelay: (Long) -> Unit,
+    onSetDelay: (Long) -> Unit,
+    textPrimary: Color,
+    textSecondary: Color,
+    accent: Color,
+    surfaceTint: Color
+) {
+    var showAdvanceCues by remember { mutableStateOf(false) }
+
+    val formattedDelay = remember(delayMs) {
+        when {
+            delayMs == 0L -> "0 ms"
+            delayMs > 0L -> String.format(Locale.US, "+%.1fs", delayMs / 1000f)
+            else -> String.format(Locale.US, "%.1fs", delayMs / 1000f)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 6.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(surfaceTint)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = PlayerIcons.SyncClock,
+                contentDescription = null,
+                tint = textPrimary,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Subtitle Sync",
+                color = textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = formattedDelay,
+                color = if (delayMs == 0L) textSecondary else accent,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SyncControlChip(
+                label = "-0.5s",
+                active = false,
+                textPrimary = textPrimary,
+                accent = accent,
+                onClick = { onShiftDelay(-500L) },
+                modifier = Modifier.weight(1f)
+            )
+            SyncControlChip(
+                label = "Reset",
+                active = delayMs == 0L,
+                textPrimary = textPrimary,
+                accent = accent,
+                onClick = { onSetDelay(0L) },
+                modifier = Modifier.weight(1f)
+            )
+            SyncControlChip(
+                label = "+0.5s",
+                active = false,
+                textPrimary = textPrimary,
+                accent = accent,
+                onClick = { onShiftDelay(500L) },
+                modifier = Modifier.weight(1f)
+            )
+            SyncControlChip(
+                label = if (showAdvanceCues) "Hide" else "Advance",
+                active = showAdvanceCues,
+                textPrimary = textPrimary,
+                accent = accent,
+                onClick = { showAdvanceCues = !showAdvanceCues },
+                modifier = Modifier.weight(1.15f)
+            )
+        }
+
+        if (showAdvanceCues) {
+            if (cues.isEmpty()) {
+                Text(
+                    text = "Play captions or load an external subtitle to pick a spoken line to sync.",
+                    color = textSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.padding(vertical = 4.dp)
+                )
+            } else {
+                val nearbyCues = remember(cues, currentPositionMs) {
+                    val nearestIdx = cues.indexOfFirst { it.endMs >= currentPositionMs - 15_000L }
+                        .takeIf { it >= 0 } ?: 0
+                    cues.drop((nearestIdx - 2).coerceAtLeast(0)).take(18)
+                }
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 170.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    nearbyCues.forEach { cue ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(textPrimary.copy(alpha = 0.06f))
+                                .clickable {
+                                    onSetDelay(currentPositionMs - cue.startMs)
+                                    showAdvanceCues = false
+                                }
+                                .padding(horizontal = 8.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = formatDurationMs(cue.startMs),
+                                color = accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = cue.text.replace('\n', ' '),
+                                color = textPrimary,
+                                fontSize = 11.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SyncControlChip(
+    label: String,
+    active: Boolean,
+    textPrimary: Color,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (active) accent.copy(alpha = 0.22f) else textPrimary.copy(alpha = 0.09f))
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = if (active) accent else textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1
         )
     }

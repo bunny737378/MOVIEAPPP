@@ -1,6 +1,5 @@
 package com.xtsream.app.ui.screens
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -11,6 +10,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,12 +19,16 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xtsream.app.data.WatchlistStore
@@ -33,62 +38,46 @@ import com.xtsream.app.download.formatBytesCompact
 import com.xtsream.app.ui.components.AppIcons
 import com.xtsream.app.ui.components.AppToastManager
 import com.xtsream.app.ui.components.GridDisplayMode
+import com.xtsream.app.ui.components.JoinedPillClusterSelector
 import com.xtsream.app.ui.components.MediaListRowCard
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.provider.data.MediaCardItem
+import kotlinx.coroutines.launch
 
 @Composable
 fun WatchlistScreen(
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
-    onPlayOfflineDownload: (DownloadItem) -> Unit = {}
+    onPlayOfflineDownload: (DownloadItem) -> Unit = {},
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit = { grp ->
+        grp.episodes.firstOrNull()?.let(onPlayOfflineDownload)
+    }
 ) {
     val watchlist by WatchlistStore.watchlist.collectAsState()
     val recentViewed by WatchlistStore.recentlyViewed.collectAsState()
     val downloads by DownloadStore.downloads.collectAsState()
+    val scope = rememberCoroutineScope()
 
     // 0 = Downloads, 1 = Watchlist, 2 = Recent
-    var activeTab by remember { mutableIntStateOf(0) }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
+    val activeTab = pagerState.currentPage
+
     var displayMode by remember { mutableStateOf(GridDisplayMode.GRID_WITH_TITLE) }
     var selectedSeriesKey by remember { mutableStateOf<String?>(null) }
+    var selectedTypeForWatchlist by remember { mutableStateOf<String?>(null) }
+    var selectedTypeForRecent by remember { mutableStateOf<String?>(null) }
 
-    val currentMediaItems = remember(activeTab, watchlist, recentViewed) {
-        when (activeTab) {
+    val totalDownloadBytes = remember(downloads) {
+        downloads.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+    }
+
+    val currentTabHasTitles = remember(activeTab, watchlist, recentViewed) {
+        val list = when (activeTab) {
             1 -> watchlist
             2 -> recentViewed
             else -> emptyList()
         }
-    }
-
-    // Dynamic type pills derived purely from saved items (no hardcoded defaults!)
-    val dynamicTypes = remember(currentMediaItems) {
-        currentMediaItems
-            .mapNotNull { it.type.trim().takeIf { t -> t.isNotBlank() } }
-            .distinct()
-    }
-    var selectedTypeForWatchlist by remember { mutableStateOf<String?>(null) }
-    var selectedTypeForRecent by remember { mutableStateOf<String?>(null) }
-
-    val activeSelectedType = when (activeTab) {
-        1 -> selectedTypeForWatchlist?.takeIf { dynamicTypes.any { t -> t.equals(it, ignoreCase = true) } }
-            ?: dynamicTypes.firstOrNull()
-        2 -> selectedTypeForRecent?.takeIf { dynamicTypes.any { t -> t.equals(it, ignoreCase = true) } }
-            ?: dynamicTypes.firstOrNull()
-        else -> null
-    }
-
-    val displayedMediaItems = remember(currentMediaItems, activeSelectedType) {
-        if (activeSelectedType == null) currentMediaItems
-        else currentMediaItems.filter { it.type.trim().equals(activeSelectedType, ignoreCase = true) }
-    }
-
-    val hasAnyTitles = remember(displayedMediaItems) {
-        displayedMediaItems.isEmpty() || displayedMediaItems.any { it.title.isNotBlank() }
-    }
-    val effectiveMode = if (!hasAnyTitles) GridDisplayMode.GRID_NO_TITLE else displayMode
-
-    val totalDownloadBytes = remember(downloads) {
-        downloads.sumOf { it.downloadedBytes.coerceAtLeast(0L) }
+        list.isEmpty() || list.any { it.title.isNotBlank() }
     }
 
     Column(
@@ -97,11 +86,10 @@ fun WatchlistScreen(
             .background(AppColors.Background)
             .statusBarsPadding()
     ) {
-        // Editorial Top Header (Downloads icon removed; Downloads sits in tab bar)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
@@ -147,7 +135,7 @@ fun WatchlistScreen(
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
-            if (activeTab != 0 && hasAnyTitles) {
+            if (activeTab != 0 && currentTabHasTitles) {
                 IconButton(
                     onClick = { displayMode = displayMode.next(allowListAndTitle = true) },
                     modifier = Modifier
@@ -155,7 +143,7 @@ fun WatchlistScreen(
                         .testTag("library_layout_toggle_button")
                 ) {
                     Icon(
-                        imageVector = when (effectiveMode) {
+                        imageVector = when (displayMode) {
                             GridDisplayMode.GRID_NO_TITLE -> AppIcons.GridView
                             GridDisplayMode.GRID_WITH_TITLE -> AppIcons.ViewAgenda
                             GridDisplayMode.LIST_ROW -> AppIcons.ViewList
@@ -168,79 +156,131 @@ fun WatchlistScreen(
             }
         }
 
-        // Compact 3-Tab Segmented Switcher: Downloads | Watchlist | Recent
-        Row(
+        // Joined Pill Cluster segmented switcher synced bidirectionally with HorizontalPager
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 10.dp)
-                .clip(RoundedCornerShape(11.dp))
-                .background(AppColors.SurfaceCard)
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            LibraryPillTab(
-                label = "Downloads",
-                count = downloads.size,
-                selected = activeTab == 0,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_tab_downloads"),
-                onClick = { activeTab = 0 }
-            )
-            LibraryPillTab(
-                label = "Watchlist",
-                count = watchlist.size,
-                selected = activeTab == 1,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_tab_watchlist"),
-                onClick = {
+            val tabLabels = remember(downloads.size, watchlist.size, recentViewed.size) {
+                listOf(
+                    if (downloads.isNotEmpty()) "Downloads (${downloads.size})" else "Downloads",
+                    if (watchlist.isNotEmpty()) "Watchlist (${watchlist.size})" else "Watchlist",
+                    if (recentViewed.isNotEmpty()) "Recent (${recentViewed.size})" else "Recent"
+                )
+            }
+            JoinedPillClusterSelector(
+                labels = tabLabels,
+                selectedIndex = activeTab,
+                onSelect = { idx ->
                     selectedSeriesKey = null
-                    activeTab = 1
-                }
-            )
-            LibraryPillTab(
-                label = "Recent",
-                count = recentViewed.size,
-                selected = activeTab == 2,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("library_tab_recent"),
-                onClick = {
-                    selectedSeriesKey = null
-                    activeTab = 2
-                }
+                    scope.launch { pagerState.animateScrollToPage(idx) }
+                },
+                height = 38.dp
             )
         }
 
-        if (activeTab == 0) {
-            DownloadsContent(
-                selectedSeriesKey = selectedSeriesKey,
-                onSelectedSeriesKeyChange = { selectedSeriesKey = it },
-                bottomContentPadding = 108.dp,
-                onPlayDownload = onPlayOfflineDownload
-            )
-            return@Column
-        }
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) { page ->
+            when (page) {
+                0 -> DownloadsContent(
+                    selectedSeriesKey = selectedSeriesKey,
+                    onSelectedSeriesKeyChange = { selectedSeriesKey = it },
+                    bottomContentPadding = 108.dp,
+                    onPlayDownload = onPlayOfflineDownload,
+                    onOpenOfflineMeta = onOpenOfflineMeta
+                )
 
-        // Dynamic item-derived type filter pills for Watchlist & Recent
+                1 -> LibraryMediaCollectionPage(
+                    items = watchlist,
+                    watchlist = watchlist,
+                    isWatchlistTab = true,
+                    selectedType = selectedTypeForWatchlist,
+                    onSelectType = { selectedTypeForWatchlist = it },
+                    displayMode = displayMode,
+                    onMediaClick = onMediaClick
+                )
+
+                else -> LibraryMediaCollectionPage(
+                    items = recentViewed,
+                    watchlist = watchlist,
+                    isWatchlistTab = false,
+                    selectedType = selectedTypeForRecent,
+                    onSelectType = { selectedTypeForRecent = it },
+                    displayMode = displayMode,
+                    onMediaClick = onMediaClick
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryMediaCollectionPage(
+    items: List<MediaCardItem>,
+    watchlist: List<MediaCardItem>,
+    isWatchlistTab: Boolean,
+    selectedType: String?,
+    onSelectType: (String?) -> Unit,
+    displayMode: GridDisplayMode,
+    onMediaClick: (MediaCardItem, Rect?) -> Unit
+) {
+    val dynamicTypes = remember(items) {
+        items
+            .mapNotNull { it.type.trim().takeIf { t -> t.isNotBlank() } }
+            .distinct()
+    }
+    // Keep user's type selection only if it still exists; default to null ("All")
+    val activeType = remember(selectedType, dynamicTypes) {
+        selectedType?.takeIf { sel -> dynamicTypes.any { it.equals(sel, ignoreCase = true) } }
+    }
+    val displayedItems = remember(items, activeType) {
+        if (activeType == null) items
+        else items.filter { it.type.trim().equals(activeType, ignoreCase = true) }
+    }
+    val hasAnyTitles = remember(displayedItems) {
+        displayedItems.isEmpty() || displayedItems.any { it.title.isNotBlank() }
+    }
+    val effectiveMode = if (!hasAnyTitles) GridDisplayMode.GRID_NO_TITLE else displayMode
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Dynamic item-derived type filter pills with "All" FIRST
         if (dynamicTypes.isNotEmpty()) {
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                items(dynamicTypes, key = { "lib_type_${activeTab}_$it" }) { typeName ->
-                    val selected = activeSelectedType.equals(typeName, ignoreCase = true)
+                item(key = "lib_type_${isWatchlistTab}_all") {
+                    val selected = activeType == null
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
-                            .clickable {
-                                if (activeTab == 1) selectedTypeForWatchlist = typeName
-                                else selectedTypeForRecent = typeName
-                            }
+                            .clickable { onSelectType(null) }
+                            .padding(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "All",
+                            color = if (selected) AppColors.OnPrimary else AppColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                    }
+                }
+                items(dynamicTypes, key = { "lib_type_${isWatchlistTab}_$it" }) { typeName ->
+                    val selected = activeType.equals(typeName, ignoreCase = true)
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
+                            .clickable { onSelectType(typeName) }
                             .padding(horizontal = 14.dp, vertical = 6.dp)
                     ) {
                         Text(
@@ -256,7 +296,7 @@ fun WatchlistScreen(
             Spacer(modifier = Modifier.height(4.dp))
         }
 
-        if (displayedMediaItems.isEmpty()) {
+        if (displayedItems.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -279,7 +319,7 @@ fun WatchlistScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
-                            imageVector = if (activeTab == 1) AppIcons.BookmarksOutlined else AppIcons.History,
+                            imageVector = if (isWatchlistTab) AppIcons.BookmarksOutlined else AppIcons.History,
                             contentDescription = null,
                             tint = AppColors.Primary,
                             modifier = Modifier.size(26.dp)
@@ -287,7 +327,7 @@ fun WatchlistScreen(
                     }
                     Spacer(modifier = Modifier.height(14.dp))
                     Text(
-                        text = if (activeTab == 1) "Your Watchlist is Empty" else "No Recent History",
+                        text = if (isWatchlistTab) "Your Watchlist is Empty" else "No Recent History",
                         color = AppColors.TextPrimary,
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
@@ -295,7 +335,7 @@ fun WatchlistScreen(
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     Text(
-                        text = if (activeTab == 1) {
+                        text = if (isWatchlistTab) {
                             "Tap Save on any movie or series to keep it ready here."
                         } else {
                             "Titles you browse will show up here automatically."
@@ -307,96 +347,67 @@ fun WatchlistScreen(
                     )
                 }
             }
-        } else if (effectiveMode == GridDisplayMode.GRID_NO_TITLE || effectiveMode == GridDisplayMode.GRID_WITH_TITLE) {
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(3),
-                contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 108.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                gridItemsIndexed(displayedMediaItems, key = { idx, it -> "${activeTab}_${idx}_${it.apiKey}_${it.url}" }) { _, item ->
-                    PosterCard(
-                        item = item,
-                        showTitle = effectiveMode == GridDisplayMode.GRID_WITH_TITLE,
-                        modifier = Modifier.fillMaxWidth(),
-                        onClick = { bounds -> onMediaClick(item, bounds) }
-                    )
-                }
-            }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp),
-                modifier = Modifier.fillMaxSize()
-            ) {
-                itemsIndexed(displayedMediaItems, key = { idx, it -> "${activeTab}_list_${idx}_${it.apiKey}_${it.url}" }) { _, item ->
-                    val saved = watchlist.any { it.url == item.url }
-                    MediaListRowCard(
-                        item = item,
-                        onClick = { onMediaClick(item, null) },
-                        trailingContent = if (saved) {
-                            {
-                                IconButton(
-                                    onClick = {
-                                        WatchlistStore.removeFromWatchlist(item.url)
-                                        AppToastManager.showSuccess("Removed from Watchlist")
-                                    }
-                                ) {
-                                    Icon(AppIcons.Delete, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                        } else null
+            val edgeFadeModifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithContent {
+                    drawContent()
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.03f to Color.Black,
+                                0.89f to Color.Black,
+                                1.0f to Color.Transparent
+                            )
+                        ),
+                        blendMode = BlendMode.DstIn
                     )
                 }
-            }
-        }
-    }
-}
 
-@Composable
-private fun LibraryPillTab(
-    label: String,
-    count: Int,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit
-) {
-    val bgColor by animateColorAsState(
-        targetValue = if (selected) AppColors.Primary else Color.Transparent,
-        label = "lib_tab_bg"
-    )
-    Row(
-        modifier = modifier
-            .height(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(bgColor)
-            .clickable { onClick() }
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.Center,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            color = if (selected) AppColors.OnPrimary else AppColors.TextSecondary,
-            fontSize = 11.5.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        if (count > 0) {
-            Spacer(modifier = Modifier.width(4.dp))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (selected) AppColors.OnPrimary.copy(alpha = 0.16f) else AppColors.SurfaceElevated)
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
-            ) {
-                Text(
-                    text = "$count",
-                    color = if (selected) AppColors.OnPrimary else AppColors.TextMuted,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Bold
-                )
+            if (effectiveMode == GridDisplayMode.GRID_NO_TITLE || effectiveMode == GridDisplayMode.GRID_WITH_TITLE) {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(start = 16.dp, top = 12.dp, end = 16.dp, bottom = 108.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = edgeFadeModifier
+                ) {
+                    gridItemsIndexed(displayedItems, key = { idx, it -> "${isWatchlistTab}_${idx}_${it.apiKey}_${it.url}" }) { _, item ->
+                        PosterCard(
+                            item = item,
+                            showTitle = effectiveMode == GridDisplayMode.GRID_WITH_TITLE,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { bounds -> onMediaClick(item, bounds) }
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 108.dp),
+                    modifier = edgeFadeModifier
+                ) {
+                    itemsIndexed(displayedItems, key = { idx, it -> "${isWatchlistTab}_list_${idx}_${it.apiKey}_${it.url}" }) { _, item ->
+                        val saved = WatchlistStore.isInWatchlist(item.url)
+                        MediaListRowCard(
+                            item = item,
+                            onClick = { onMediaClick(item, null) },
+                            trailingContent = if (saved) {
+                                {
+                                    IconButton(
+                                        onClick = {
+                                            WatchlistStore.removeFromWatchlist(item.url)
+                                            AppToastManager.showSuccess("Removed from Watchlist")
+                                        }
+                                    ) {
+                                        Icon(AppIcons.Delete, "Remove", tint = AppColors.TextMuted, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            } else null
+                        )
+                    }
+                }
             }
         }
     }

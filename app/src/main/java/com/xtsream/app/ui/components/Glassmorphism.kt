@@ -13,6 +13,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -34,6 +35,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.xtsream.app.ui.theme.AppColors
+
+@Stable
+data class RootGlassContext(
+    val glassState: GlassBlurState,
+    val blurRadiusDp: Float
+)
+
+val LocalRootGlassContext = staticCompositionLocalOf<RootGlassContext?> { null }
 
 @Stable
 class GlassBlurState(

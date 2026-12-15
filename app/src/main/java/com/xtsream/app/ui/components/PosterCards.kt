@@ -1,6 +1,8 @@
 package com.xtsream.app.ui.components
 
 import android.content.Context
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,22 +16,33 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
@@ -73,44 +86,74 @@ fun buildCoilRequest(
     return builder.build()
 }
 
-private enum class FlareCorner {
-    TOP_RIGHT_INNER,
-    TOP_LEFT_INNER,
-    BOTTOM_LEFT_INNER
-}
-
+/**
+ * Reusable Joined Pill Cluster segment selector (used for Downloads | Watchlist | Recent and similar segmented bars).
+ * Outer ends are pill-rounded while inner joining seams stay crisp (4.dp).
+ */
 @Composable
-private fun ConcaveCornerFlare(
-    flareSize: Dp,
-    bgColor: Color,
-    corner: FlareCorner,
-    modifier: Modifier = Modifier
+fun JoinedPillClusterSelector(
+    labels: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    height: Dp = 38.dp
 ) {
-    Canvas(modifier = modifier.size(flareSize)) {
-        val s = this.size.minDimension
-        val path = Path()
-        when (corner) {
-            FlareCorner.TOP_RIGHT_INNER -> {
-                path.moveTo(0f, 0f)
-                path.lineTo(s, 0f)
-                path.lineTo(s, s)
-                path.quadraticTo(s, 0f, 0f, 0f)
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height),
+        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val lastIndex = labels.lastIndex
+        labels.forEachIndexed { index, label ->
+            val selected = index == selectedIndex
+            val shape = when {
+                labels.size == 1 -> RoundedCornerShape(CornerSize(50))
+                index == 0 -> RoundedCornerShape(
+                    topStart = CornerSize(50),
+                    bottomStart = CornerSize(50),
+                    topEnd = CornerSize(4.dp),
+                    bottomEnd = CornerSize(4.dp)
+                )
+                index == lastIndex -> RoundedCornerShape(
+                    topStart = CornerSize(4.dp),
+                    bottomStart = CornerSize(4.dp),
+                    topEnd = CornerSize(50),
+                    bottomEnd = CornerSize(50)
+                )
+                else -> RoundedCornerShape(CornerSize(4.dp))
             }
-            FlareCorner.TOP_LEFT_INNER -> {
-                path.moveTo(0f, 0f)
-                path.lineTo(s, 0f)
-                path.lineTo(0f, s)
-                path.quadraticTo(0f, 0f, s, 0f)
-            }
-            FlareCorner.BOTTOM_LEFT_INNER -> {
-                path.moveTo(0f, 0f)
-                path.lineTo(0f, s)
-                path.lineTo(s, s)
-                path.quadraticTo(0f, s, 0f, 0f)
+            val bg by animateColorAsState(
+                targetValue = if (selected) AppColors.Primary else AppColors.SurfaceCard,
+                animationSpec = tween(180),
+                label = "joinedClusterBg"
+            )
+            val fg by animateColorAsState(
+                targetValue = if (selected) AppColors.OnPrimary else AppColors.TextSecondary,
+                animationSpec = tween(180),
+                label = "joinedClusterFg"
+            )
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .clip(shape)
+                    .background(bg)
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = label,
+                    color = fg,
+                    fontSize = 13.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
-        path.close()
-        drawPath(path = path, color = bgColor)
     }
 }
 
@@ -124,10 +167,11 @@ fun PosterCard(
     topRightBadgeBgColor: Color = AppColors.Gold,
     topRightBadgeTextColor: Color = AppColors.OnGold,
     hideSubDubBadges: Boolean = false,
-    notchBgColor: Color = AppColors.Background,
+    @Suppress("UNUSED_PARAMETER") notchBgColor: Color = Color.Transparent,
     onClick: (Rect?) -> Unit
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val horizontal = forceHorizontal || item.isHorizontal
     val aspectRatio = if (horizontal) 16f / 9f else 2f / 3f
 
@@ -149,8 +193,14 @@ fun PosterCard(
     val badgeHeight = 17.dp
     val typeHeight = 16.dp
     val innerCutRadius = 11.dp
+    val typeIcon = remember(item.type, item.shortType) {
+        AppIcons.mediaTypeIcon(item.type.ifBlank { item.shortType })
+    }
 
     var posterBounds by remember { mutableStateOf<Rect?>(null) }
+    var topRightNotchSize by remember { mutableStateOf(IntSize.Zero) }
+    var bottomStartNotchSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageLoaded by remember(item.posterUrl) { mutableStateOf(false) }
 
     Column(
         modifier = modifier.clickable(
@@ -171,77 +221,129 @@ fun PosterCard(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clip(RoundedCornerShape(cardRadius))
-                    .background(AppColors.SurfaceCard),
-                contentAlignment = Alignment.Center
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             ) {
-                if (!item.posterUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = buildCoilRequest(context, item.posterUrl, item.posterHeaders),
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    Icon(
-                        imageVector = AppIcons.Movie,
-                        contentDescription = null,
-                        tint = AppColors.TextMuted,
-                        modifier = Modifier.size(26.dp)
-                    )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(cardRadius))
+                        .background(AppColors.SurfaceCard),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (!item.posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = buildCoilRequest(context, item.posterUrl, item.posterHeaders),
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            onState = { state ->
+                                imageLoaded = state is AsyncImagePainter.State.Success
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                    if (item.posterUrl.isNullOrBlank() || !imageLoaded) {
+                        Icon(
+                            imageVector = typeIcon,
+                            contentDescription = null,
+                            tint = AppColors.TextMuted,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                // Transparent curved notch cutouts via DstOut so any background/gradient shows cleanly behind pills
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val f = with(density) { flareSize.toPx() }
+                    val r = with(density) { innerCutRadius.toPx() }
+
+                    if ((customTopRight != null || ratingText != null) && topRightNotchSize.width > 0) {
+                        val nw = topRightNotchSize.width.toFloat()
+                        val nh = topRightNotchSize.height.toFloat()
+                        val path = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    rect = Rect(size.width - nw, 0f, size.width, nh),
+                                    bottomLeft = CornerRadius(r, r)
+                                )
+                            )
+                            // Top-left concave flare
+                            moveTo(size.width - nw - f, 0f)
+                            lineTo(size.width - nw, 0f)
+                            lineTo(size.width - nw, f)
+                            quadraticTo(size.width - nw, 0f, size.width - nw - f, 0f)
+                            close()
+                            // Bottom-right concave flare
+                            moveTo(size.width - f, nh)
+                            lineTo(size.width, nh)
+                            lineTo(size.width, nh + f)
+                            quadraticTo(size.width, nh, size.width - f, nh)
+                            close()
+                        }
+                        drawPath(path = path, color = Color.Black, blendMode = BlendMode.DstOut)
+                    }
+
+                    if (hasBottomNotch && bottomStartNotchSize.width > 0) {
+                        val nw = bottomStartNotchSize.width.toFloat()
+                        val nh = bottomStartNotchSize.height.toFloat()
+                        val topY = size.height - nh
+                        val path = Path().apply {
+                            addRoundRect(
+                                RoundRect(
+                                    rect = Rect(0f, topY, nw, size.height),
+                                    topRight = CornerRadius(r, r)
+                                )
+                            )
+                            // Upper concave flare on left edge
+                            moveTo(0f, topY - f)
+                            lineTo(0f, topY)
+                            lineTo(f, topY)
+                            quadraticTo(0f, topY, 0f, topY - f)
+                            close()
+                            // Right concave flare on bottom edge
+                            moveTo(nw, size.height - f)
+                            lineTo(nw, size.height)
+                            lineTo(nw + f, size.height)
+                            quadraticTo(nw, size.height, nw, size.height - f)
+                            close()
+                        }
+                        drawPath(path = path, color = Color.Black, blendMode = BlendMode.DstOut)
+                    }
                 }
             }
 
             if (customTopRight != null || ratingText != null) {
-                Column(
-                    modifier = Modifier.align(Alignment.TopEnd),
-                    horizontalAlignment = Alignment.End
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .onSizeChanged { topRightNotchSize = it }
+                        .padding(start = notchGap, bottom = notchGap)
                 ) {
-                    Row(verticalAlignment = Alignment.Top) {
-                        ConcaveCornerFlare(
-                            flareSize = flareSize,
-                            bgColor = notchBgColor,
-                            corner = FlareCorner.TOP_RIGHT_INNER
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(bottomStart = innerCutRadius))
-                                .background(notchBgColor)
-                                .padding(start = notchGap, bottom = notchGap)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .height(badgeHeight)
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (customTopRight != null) topRightBadgeBgColor else AppColors.Gold)
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                            ) {
-                                if (ratingText != null) {
-                                    Icon(
-                                        imageVector = AppIcons.Star,
-                                        contentDescription = null,
-                                        tint = AppColors.OnGold,
-                                        modifier = Modifier.size(9.dp)
-                                    )
-                                }
-                                Text(
-                                    text = customTopRight ?: ratingText.orEmpty(),
-                                    color = if (customTopRight != null) topRightBadgeTextColor else AppColors.OnGold,
-                                    fontSize = 9.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    lineHeight = 9.sp,
-                                    maxLines = 1
-                                )
-                            }
+                    Row(
+                        modifier = Modifier
+                            .height(badgeHeight)
+                            .clip(RoundedCornerShape(CornerSize(50)))
+                            .background(if (customTopRight != null) topRightBadgeBgColor else AppColors.Gold)
+                            .padding(horizontal = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (ratingText != null) {
+                            Icon(
+                                imageVector = AppIcons.Star,
+                                contentDescription = null,
+                                tint = AppColors.OnGold,
+                                modifier = Modifier.size(9.dp)
+                            )
                         }
+                        Text(
+                            text = customTopRight ?: ratingText.orEmpty(),
+                            color = if (customTopRight != null) topRightBadgeTextColor else AppColors.OnGold,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 9.sp,
+                            maxLines = 1
+                        )
                     }
-                    ConcaveCornerFlare(
-                        flareSize = flareSize,
-                        bgColor = notchBgColor,
-                        corner = FlareCorner.TOP_RIGHT_INNER
-                    )
                 }
             }
 
@@ -249,136 +351,157 @@ fun PosterCard(
                 val hasTypeBelow = typeText != null
                 val bothAudio = item.hasSub && item.hasDub && !hideSubDubBadges
 
-                Column(
-                    modifier = Modifier.align(Alignment.BottomStart),
-                    horizontalAlignment = Alignment.Start
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .onSizeChanged { bottomStartNotchSize = it }
+                        .padding(top = notchGap, end = notchGap)
                 ) {
-                    ConcaveCornerFlare(
-                        flareSize = flareSize,
-                        bgColor = notchBgColor,
-                        corner = FlareCorner.BOTTOM_LEFT_INNER
-                    )
-                    Row(verticalAlignment = Alignment.Bottom) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(topEnd = innerCutRadius))
-                                .background(notchBgColor)
-                                .padding(top = notchGap, end = notchGap)
-                        ) {
-                            Column(
-                                modifier = Modifier.width(notchStackWidth),
-                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                    Column(
+                        modifier = Modifier.width(notchStackWidth),
+                        verticalArrangement = Arrangement.spacedBy(2.5.dp)
+                    ) {
+                        if (hasTopRow) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (hasTopRow) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(if (bothAudio) 2.dp else 3.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        if (bothAudio) {
-                                            val subPairedShape = RoundedCornerShape(
-                                                topStart = CornerSize(50),
-                                                topEnd = CornerSize(3.dp),
-                                                bottomEnd = CornerSize(3.dp),
-                                                bottomStart = CornerSize(50)
-                                            )
-                                            val dubPairedShape = RoundedCornerShape(
-                                                topStart = CornerSize(3.dp),
-                                                topEnd = CornerSize(50),
-                                                bottomEnd = CornerSize(50),
-                                                bottomStart = CornerSize(3.dp)
-                                            )
-                                            AudioBadgeBox(
-                                                icon = AppIcons.ClosedCaption,
-                                                count = item.subEpisodes,
-                                                bgColor = AppColors.SubPill,
-                                                shape = subPairedShape,
-                                                height = badgeHeight,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            AudioBadgeBox(
-                                                icon = AppIcons.Mic,
-                                                count = item.dubEpisodes,
-                                                bgColor = AppColors.DubPill,
-                                                shape = dubPairedShape,
-                                                height = badgeHeight,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        } else if (item.hasSub) {
-                                            val shape = if (hasTypeBelow) RoundedCornerShape(6.dp) else RoundedCornerShape(50)
-                                            AudioBadgeBox(
-                                                icon = AppIcons.ClosedCaption,
-                                                count = item.subEpisodes,
-                                                bgColor = AppColors.SubPill,
-                                                shape = shape,
-                                                height = badgeHeight,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        } else if (item.hasDub) {
-                                            val shape = if (hasTypeBelow) RoundedCornerShape(6.dp) else RoundedCornerShape(50)
-                                            AudioBadgeBox(
-                                                icon = AppIcons.Mic,
-                                                count = item.dubEpisodes,
-                                                bgColor = AppColors.DubPill,
-                                                shape = shape,
-                                                height = badgeHeight,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
-                                        } else if (hasEpOnly && item.episodeCount != null) {
-                                            val shape = if (hasTypeBelow) RoundedCornerShape(6.dp) else RoundedCornerShape(50)
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(badgeHeight)
-                                                    .clip(shape)
-                                                    .background(AppColors.EpisodePill)
-                                                    .padding(horizontal = 4.dp),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = "EP ${item.episodeCount}",
-                                                    color = AppColors.TextPrimary,
-                                                    fontSize = 8.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    lineHeight = 8.sp,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        }
+                                val outerCorner = CornerSize(50)
+                                val innerSeam = CornerSize(3.dp)
+                                if (bothAudio) {
+                                    val subPairedShape = RoundedCornerShape(
+                                        topStart = outerCorner,
+                                        topEnd = innerSeam,
+                                        bottomEnd = innerSeam,
+                                        bottomStart = if (hasTypeBelow) innerSeam else outerCorner
+                                    )
+                                    val dubPairedShape = RoundedCornerShape(
+                                        topStart = innerSeam,
+                                        topEnd = outerCorner,
+                                        bottomEnd = if (hasTypeBelow) innerSeam else outerCorner,
+                                        bottomStart = innerSeam
+                                    )
+                                    AudioBadgeBox(
+                                        icon = AppIcons.ClosedCaption,
+                                        count = item.subEpisodes,
+                                        bgColor = AppColors.SubPill,
+                                        shape = subPairedShape,
+                                        height = badgeHeight,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    AudioBadgeBox(
+                                        icon = AppIcons.Mic,
+                                        count = item.dubEpisodes,
+                                        bgColor = AppColors.DubPill,
+                                        shape = dubPairedShape,
+                                        height = badgeHeight,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else if (item.hasSub) {
+                                    val shape = if (hasTypeBelow) {
+                                        RoundedCornerShape(
+                                            topStart = outerCorner,
+                                            topEnd = outerCorner,
+                                            bottomStart = innerSeam,
+                                            bottomEnd = innerSeam
+                                        )
+                                    } else {
+                                        RoundedCornerShape(outerCorner)
                                     }
-                                }
-
-                                if (typeText != null) {
-                                    val typeShape = if (!hasTopRow) RoundedCornerShape(50) else RoundedCornerShape(6.dp)
+                                    AudioBadgeBox(
+                                        icon = AppIcons.ClosedCaption,
+                                        count = item.subEpisodes,
+                                        bgColor = AppColors.SubPill,
+                                        shape = shape,
+                                        height = badgeHeight,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (item.hasDub) {
+                                    val shape = if (hasTypeBelow) {
+                                        RoundedCornerShape(
+                                            topStart = outerCorner,
+                                            topEnd = outerCorner,
+                                            bottomStart = innerSeam,
+                                            bottomEnd = innerSeam
+                                        )
+                                    } else {
+                                        RoundedCornerShape(outerCorner)
+                                    }
+                                    AudioBadgeBox(
+                                        icon = AppIcons.Mic,
+                                        count = item.dubEpisodes,
+                                        bgColor = AppColors.DubPill,
+                                        shape = shape,
+                                        height = badgeHeight,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else if (hasEpOnly && item.episodeCount != null) {
+                                    val shape = if (hasTypeBelow) {
+                                        RoundedCornerShape(
+                                            topStart = outerCorner,
+                                            topEnd = outerCorner,
+                                            bottomStart = innerSeam,
+                                            bottomEnd = innerSeam
+                                        )
+                                    } else {
+                                        RoundedCornerShape(outerCorner)
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(typeHeight)
-                                            .clip(typeShape)
-                                            .background(AppColors.TypePill)
+                                            .height(badgeHeight)
+                                            .clip(shape)
+                                            .background(AppColors.EpisodePill)
                                             .padding(horizontal = 4.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Text(
-                                            text = typeText,
+                                            text = "EP ${item.episodeCount}",
                                             color = AppColors.TextPrimary,
-                                            fontSize = 7.5.sp,
+                                            fontSize = 8.sp,
                                             fontWeight = FontWeight.ExtraBold,
-                                            letterSpacing = 0.4.sp,
                                             lineHeight = 8.sp,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Clip
+                                            maxLines = 1
                                         )
                                     }
                                 }
                             }
                         }
-                        ConcaveCornerFlare(
-                            flareSize = flareSize,
-                            bgColor = notchBgColor,
-                            corner = FlareCorner.BOTTOM_LEFT_INNER
-                        )
+
+                        if (typeText != null) {
+                            val typeShape = if (hasTopRow) {
+                                RoundedCornerShape(
+                                    topStart = CornerSize(3.dp),
+                                    topEnd = CornerSize(3.dp),
+                                    bottomStart = CornerSize(50),
+                                    bottomEnd = CornerSize(50)
+                                )
+                            } else {
+                                RoundedCornerShape(CornerSize(50))
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(typeHeight)
+                                    .clip(typeShape)
+                                    .background(AppColors.TypePill)
+                                    .padding(horizontal = 4.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = typeText,
+                                    color = AppColors.TextPrimary,
+                                    fontSize = 7.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.4.sp,
+                                    lineHeight = 8.sp,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Clip
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -502,253 +625,322 @@ fun NotchedEpisodeThumbnail(
     hasDub: Boolean = false,
     isDownloaded: Boolean = false,
     badgeScale: Float = 1f,
-    notchBgColor: Color = AppColors.Background,
+    @Suppress("UNUSED_PARAMETER") notchBgColor: Color = Color.Transparent,
+    mediaType: String? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val density = LocalDensity.current
     val flareSize = (8f * badgeScale).dp
     val notchGap = (2.5f * badgeScale).dp
     val badgeH = (17f * badgeScale).dp
     val cornerRadius = (11f * badgeScale).dp
     val innerCutRadius = (9f * badgeScale).dp
+    val fallbackIcon = remember(mediaType) { AppIcons.mediaTypeIcon(mediaType) }
+
+    var topStartNotchSize by remember { mutableStateOf(IntSize.Zero) }
+    var topEndNotchSize by remember { mutableStateOf(IntSize.Zero) }
+    var bottomStartNotchSize by remember { mutableStateOf(IntSize.Zero) }
+    var imageLoaded by remember(imageUrl) { mutableStateOf(false) }
 
     Box(modifier = modifier.aspectRatio(16f / 9f)) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(RoundedCornerShape(cornerRadius))
-                .background(AppColors.SurfaceCard),
-            contentAlignment = Alignment.Center
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
         ) {
-            if (!imageUrl.isNullOrBlank()) {
-                AsyncImage(
-                    model = buildCoilRequest(context, imageUrl, headers),
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                Icon(AppIcons.Movie, null, tint = AppColors.TextMuted, modifier = Modifier.size((22f * badgeScale).dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(cornerRadius))
+                    .background(AppColors.SurfaceCard),
+                contentAlignment = Alignment.Center
+            ) {
+                if (!imageUrl.isNullOrBlank()) {
+                    AsyncImage(
+                        model = buildCoilRequest(context, imageUrl, headers),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        onState = { state ->
+                            imageLoaded = state is AsyncImagePainter.State.Success
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+                if (imageUrl.isNullOrBlank() || !imageLoaded) {
+                    Icon(
+                        imageVector = fallbackIcon,
+                        contentDescription = null,
+                        tint = AppColors.TextMuted,
+                        modifier = Modifier.size((22f * badgeScale).dp)
+                    )
+                }
+            }
+
+            // Transparent curved cutouts via DstOut
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val f = with(density) { flareSize.toPx() }
+                val r = with(density) { innerCutRadius.toPx() }
+
+                if (isDownloaded && topStartNotchSize.width > 0) {
+                    val nw = topStartNotchSize.width.toFloat()
+                    val nh = topStartNotchSize.height.toFloat()
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(0f, 0f, nw, nh),
+                                bottomRight = CornerRadius(r, r)
+                            )
+                        )
+                        moveTo(nw, 0f)
+                        lineTo(nw + f, 0f)
+                        lineTo(nw, f)
+                        quadraticTo(nw, 0f, nw + f, 0f)
+                        close()
+                        moveTo(0f, nh)
+                        lineTo(f, nh)
+                        lineTo(0f, nh + f)
+                        quadraticTo(0f, nh, f, nh)
+                        close()
+                    }
+                    drawPath(path = path, color = Color.Black, blendMode = BlendMode.DstOut)
+                }
+
+                if (!score.isNullOrBlank() && topEndNotchSize.width > 0) {
+                    val nw = topEndNotchSize.width.toFloat()
+                    val nh = topEndNotchSize.height.toFloat()
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(size.width - nw, 0f, size.width, nh),
+                                bottomLeft = CornerRadius(r, r)
+                            )
+                        )
+                        moveTo(size.width - nw - f, 0f)
+                        lineTo(size.width - nw, 0f)
+                        lineTo(size.width - nw, f)
+                        quadraticTo(size.width - nw, 0f, size.width - nw - f, 0f)
+                        close()
+                        moveTo(size.width - f, nh)
+                        lineTo(size.width, nh)
+                        lineTo(size.width, nh + f)
+                        quadraticTo(size.width, nh, size.width - f, nh)
+                        close()
+                    }
+                    drawPath(path = path, color = Color.Black, blendMode = BlendMode.DstOut)
+                }
+
+                if ((episodeNumber != null || hasSub || hasDub) && bottomStartNotchSize.width > 0) {
+                    val nw = bottomStartNotchSize.width.toFloat()
+                    val nh = bottomStartNotchSize.height.toFloat()
+                    val topY = size.height - nh
+                    val path = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                rect = Rect(0f, topY, nw, size.height),
+                                topRight = CornerRadius(r, r)
+                            )
+                        )
+                        moveTo(0f, topY - f)
+                        lineTo(0f, topY)
+                        lineTo(f, topY)
+                        quadraticTo(0f, topY, 0f, topY - f)
+                        close()
+                        moveTo(nw, size.height - f)
+                        lineTo(nw, size.height)
+                        lineTo(nw + f, size.height)
+                        quadraticTo(nw, size.height, nw, size.height - f)
+                        close()
+                    }
+                    drawPath(path = path, color = Color.Black, blendMode = BlendMode.DstOut)
+                }
             }
         }
 
         // Top-Left Downloaded Cutout Notch
         if (isDownloaded) {
-            Column(
-                modifier = Modifier.align(Alignment.TopStart),
-                horizontalAlignment = Alignment.Start
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .onSizeChanged { topStartNotchSize = it }
+                    .padding(end = notchGap, bottom = notchGap)
             ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(bottomEnd = innerCutRadius))
-                            .background(notchBgColor)
-                            .padding(end = notchGap, bottom = notchGap)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .height((16f * badgeScale).dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(AppColors.Success)
-                                .padding(horizontal = (6f * badgeScale).dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = AppIcons.Downloaded,
-                                contentDescription = "Downloaded",
-                                tint = AppColors.OnPrimary,
-                                modifier = Modifier.size((10f * badgeScale).dp)
-                            )
-                        }
-                    }
-                    ConcaveCornerFlare(
-                        flareSize = flareSize,
-                        bgColor = notchBgColor,
-                        corner = FlareCorner.TOP_LEFT_INNER
+                Box(
+                    modifier = Modifier
+                        .height((16f * badgeScale).dp)
+                        .clip(RoundedCornerShape(CornerSize(50)))
+                        .background(AppColors.Success)
+                        .padding(horizontal = (6f * badgeScale).dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = AppIcons.Downloaded,
+                        contentDescription = "Downloaded",
+                        tint = AppColors.OnPrimary,
+                        modifier = Modifier.size((10f * badgeScale).dp)
                     )
                 }
-                ConcaveCornerFlare(
-                    flareSize = flareSize,
-                    bgColor = notchBgColor,
-                    corner = FlareCorner.TOP_LEFT_INNER
-                )
             }
         }
 
         if (!score.isNullOrBlank()) {
-            Column(
-                modifier = Modifier.align(Alignment.TopEnd),
-                horizontalAlignment = Alignment.End
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .onSizeChanged { topEndNotchSize = it }
+                    .padding(start = notchGap, bottom = notchGap)
             ) {
-                Row(verticalAlignment = Alignment.Top) {
-                    ConcaveCornerFlare(
-                        flareSize = flareSize,
-                        bgColor = notchBgColor,
-                        corner = FlareCorner.TOP_RIGHT_INNER
+                Row(
+                    modifier = Modifier
+                        .height((16f * badgeScale).dp)
+                        .clip(RoundedCornerShape(CornerSize(50)))
+                        .background(AppColors.Gold)
+                        .padding(horizontal = (5f * badgeScale).dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Icon(AppIcons.Star, null, tint = AppColors.OnGold, modifier = Modifier.size((8f * badgeScale).dp))
+                    Text(
+                        text = score,
+                        color = AppColors.OnGold,
+                        fontSize = (8.5f * badgeScale).sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        lineHeight = (9f * badgeScale).sp
                     )
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(bottomStart = innerCutRadius))
-                            .background(notchBgColor)
-                            .padding(start = notchGap, bottom = notchGap)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .height((16f * badgeScale).dp)
-                                .clip(RoundedCornerShape(50))
-                                .background(AppColors.Gold)
-                                .padding(horizontal = (5f * badgeScale).dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Icon(AppIcons.Star, null, tint = AppColors.OnGold, modifier = Modifier.size((8f * badgeScale).dp))
-                            Text(
-                                text = score,
-                                color = AppColors.OnGold,
-                                fontSize = (8.5f * badgeScale).sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                lineHeight = (9f * badgeScale).sp
-                            )
-                        }
-                    }
                 }
-                ConcaveCornerFlare(
-                    flareSize = flareSize,
-                    bgColor = notchBgColor,
-                    corner = FlareCorner.TOP_RIGHT_INNER
-                )
             }
         }
 
         if (episodeNumber != null || hasSub || hasDub) {
             val bothAudio = hasSub && hasDub
-            Column(
-                modifier = Modifier.align(Alignment.BottomStart),
-                horizontalAlignment = Alignment.Start
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .onSizeChanged { bottomStartNotchSize = it }
+                    .padding(top = notchGap, end = notchGap)
             ) {
-                ConcaveCornerFlare(
-                    flareSize = flareSize,
-                    bgColor = notchBgColor,
-                    corner = FlareCorner.BOTTOM_LEFT_INNER
-                )
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(topEnd = innerCutRadius))
-                            .background(notchBgColor)
-                            .padding(top = notchGap, end = notchGap)
-                    ) {
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(if (bothAudio) 2.5.dp else 3.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (episodeNumber != null) {
+                        val epShape = if (hasSub || hasDub) {
+                            RoundedCornerShape(
+                                topStart = CornerSize(50),
+                                bottomStart = CornerSize(50),
+                                topEnd = CornerSize(3.dp),
+                                bottomEnd = CornerSize(3.dp)
+                            )
+                        } else {
+                            RoundedCornerShape(CornerSize(50))
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(badgeH)
+                                .clip(epShape)
+                                .background(AppColors.EpisodePill)
+                                .padding(horizontal = (7f * badgeScale).dp),
+                            contentAlignment = Alignment.Center
                         ) {
-                            if (episodeNumber != null) {
-                                Box(
-                                    modifier = Modifier
-                                        .height(badgeH)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(AppColors.EpisodePill)
-                                        .padding(horizontal = (7f * badgeScale).dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = "EP $episodeNumber",
-                                        color = AppColors.TextPrimary,
-                                        fontSize = (8.5f * badgeScale).sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        letterSpacing = 0.3.sp,
-                                        lineHeight = (9f * badgeScale).sp
+                            Text(
+                                text = "EP $episodeNumber",
+                                color = AppColors.TextPrimary,
+                                fontSize = (8.5f * badgeScale).sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = 0.3.sp,
+                                lineHeight = (9f * badgeScale).sp
+                            )
+                        }
+                    }
+                    if (bothAudio) {
+                        val leftInner = if (episodeNumber != null) CornerSize(3.dp) else CornerSize(50)
+                        Box(
+                            modifier = Modifier
+                                .height(badgeH)
+                                .width((20f * badgeScale).dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = leftInner,
+                                        topEnd = CornerSize(3.dp),
+                                        bottomEnd = CornerSize(3.dp),
+                                        bottomStart = leftInner
                                     )
-                                }
+                                )
+                                .background(AppColors.SubPill),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.ClosedCaption,
+                                contentDescription = "Sub",
+                                tint = AppColors.AudioBadgeInk,
+                                modifier = Modifier.size((11f * badgeScale).dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .height(badgeH)
+                                .width((20f * badgeScale).dp)
+                                .clip(
+                                    RoundedCornerShape(
+                                        topStart = CornerSize(3.dp),
+                                        topEnd = CornerSize(50),
+                                        bottomEnd = CornerSize(50),
+                                        bottomStart = CornerSize(3.dp)
+                                    )
+                                )
+                                .background(AppColors.DubPill),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = AppIcons.Mic,
+                                contentDescription = "Dub",
+                                tint = AppColors.AudioBadgeInk,
+                                modifier = Modifier.size((11f * badgeScale).dp)
+                            )
+                        }
+                    } else {
+                        val singleStart = if (episodeNumber != null) CornerSize(3.dp) else CornerSize(50)
+                        val singleShape = RoundedCornerShape(
+                            topStart = singleStart,
+                            bottomStart = singleStart,
+                            topEnd = CornerSize(50),
+                            bottomEnd = CornerSize(50)
+                        )
+                        if (hasSub) {
+                            Box(
+                                modifier = Modifier
+                                    .height(badgeH)
+                                    .width((20f * badgeScale).dp)
+                                    .clip(singleShape)
+                                    .background(AppColors.SubPill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.ClosedCaption,
+                                    contentDescription = "Sub",
+                                    tint = AppColors.AudioBadgeInk,
+                                    modifier = Modifier.size((11f * badgeScale).dp)
+                                )
                             }
-                            if (bothAudio) {
-                                Box(
-                                    modifier = Modifier
-                                        .height(badgeH)
-                                        .width((20f * badgeScale).dp)
-                                        .clip(
-                                            RoundedCornerShape(
-                                                topStart = CornerSize(50),
-                                                topEnd = CornerSize(3.dp),
-                                                bottomEnd = CornerSize(3.dp),
-                                                bottomStart = CornerSize(50)
-                                            )
-                                        )
-                                        .background(AppColors.SubPill),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.ClosedCaption,
-                                        contentDescription = "Sub",
-                                        tint = AppColors.AudioBadgeInk,
-                                        modifier = Modifier.size((11f * badgeScale).dp)
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .height(badgeH)
-                                        .width((20f * badgeScale).dp)
-                                        .clip(
-                                            RoundedCornerShape(
-                                                topStart = CornerSize(3.dp),
-                                                topEnd = CornerSize(50),
-                                                bottomEnd = CornerSize(50),
-                                                bottomStart = CornerSize(3.dp)
-                                            )
-                                        )
-                                        .background(AppColors.DubPill),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = AppIcons.Mic,
-                                        contentDescription = "Dub",
-                                        tint = AppColors.AudioBadgeInk,
-                                        modifier = Modifier.size((11f * badgeScale).dp)
-                                    )
-                                }
-                            } else {
-                                if (hasSub) {
-                                    Box(
-                                        modifier = Modifier
-                                            .height(badgeH)
-                                            .width((20f * badgeScale).dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(AppColors.SubPill),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.ClosedCaption,
-                                            contentDescription = "Sub",
-                                            tint = AppColors.AudioBadgeInk,
-                                            modifier = Modifier.size((11f * badgeScale).dp)
-                                        )
-                                    }
-                                }
-                                if (hasDub) {
-                                    Box(
-                                        modifier = Modifier
-                                            .height(badgeH)
-                                            .width((20f * badgeScale).dp)
-                                            .clip(RoundedCornerShape(50))
-                                            .background(AppColors.DubPill),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = AppIcons.Mic,
-                                            contentDescription = "Dub",
-                                            tint = AppColors.AudioBadgeInk,
-                                            modifier = Modifier.size((11f * badgeScale).dp)
-                                        )
-                                    }
-                                }
+                        }
+                        if (hasDub) {
+                            Box(
+                                modifier = Modifier
+                                    .height(badgeH)
+                                    .width((20f * badgeScale).dp)
+                                    .clip(singleShape)
+                                    .background(AppColors.DubPill),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = AppIcons.Mic,
+                                    contentDescription = "Dub",
+                                    tint = AppColors.AudioBadgeInk,
+                                    modifier = Modifier.size((11f * badgeScale).dp)
+                                )
                             }
                         }
                     }
-                    ConcaveCornerFlare(
-                        flareSize = flareSize,
-                        bgColor = notchBgColor,
-                        corner = FlareCorner.BOTTOM_LEFT_INNER
-                    )
                 }
             }
         }
@@ -762,6 +954,11 @@ fun MediaListRowCard(
     trailingContent: (@Composable () -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val typeIcon = remember(item.type, item.shortType) {
+        AppIcons.mediaTypeIcon(item.type.ifBlank { item.shortType })
+    }
+    var imageLoaded by remember(item.posterUrl) { mutableStateOf(false) }
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -782,10 +979,14 @@ fun MediaListRowCard(
                     model = buildCoilRequest(context, item.posterUrl, item.posterHeaders),
                     contentDescription = item.title,
                     contentScale = ContentScale.Crop,
+                    onState = { state ->
+                        imageLoaded = state is AsyncImagePainter.State.Success
+                    },
                     modifier = Modifier.fillMaxSize()
                 )
-            } else {
-                Icon(AppIcons.Movie, null, tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
+            }
+            if (item.posterUrl.isNullOrBlank() || !imageLoaded) {
+                Icon(typeIcon, null, tint = AppColors.TextMuted, modifier = Modifier.size(20.dp))
             }
         }
 

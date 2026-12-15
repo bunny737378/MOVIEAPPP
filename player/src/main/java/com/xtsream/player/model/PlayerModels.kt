@@ -9,6 +9,12 @@ data class PlayerSubtitleSource(
     val headers: Map<String, String> = emptyMap()
 )
 
+data class PlayerSubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String
+)
+
 data class PlaybackSource(
     val id: String,
     val title: String,
@@ -20,7 +26,8 @@ data class PlaybackSource(
     val audioTag: String? = null,
     val typeBadge: String = "",
     val externalSubtitles: List<PlayerSubtitleSource> = emptyList(),
-    val isLocalFile: Boolean = false
+    val isLocalFile: Boolean = false,
+    val mediaType: String? = null
 )
 
 enum class PlayerBackendMode(val label: String) {
@@ -29,17 +36,18 @@ enum class PlayerBackendMode(val label: String) {
 }
 
 data class PlayerSubtitleStyle(
-    val fontSizeSp: Float = 17f,
+    val landscapeFontSizeSp: Float = 18f,
+    val portraitFontSizeSp: Float = 15f,
     val textColorArgb: Long = 0xFFFFFFFFL,
     val backgroundColorArgb: Long = 0xFF0C0C10L,
     val backgroundAlpha: Float = 0.45f,
     val bold: Boolean = false,
     val edgeShadow: Boolean = true,
-    val bottomPaddingDp: Float = 18f,
-    val landscapeBottomDp: Float = 20f,
-    val landscapeHorizontalOffsetDp: Float = 0f,
-    val portraitBottomDp: Float = 14f,
-    val portraitHorizontalOffsetDp: Float = 0f
+    // Full-range alignment bias: -1f = far left / top edge, 0f = center, +1f = far right / bottom edge
+    val landscapeHorizontalBias: Float = 0f,
+    val landscapeVerticalBias: Float = 0.88f,
+    val portraitHorizontalBias: Float = 0f,
+    val portraitVerticalBias: Float = 0.88f
 )
 
 data class PlayerTrackOption(
@@ -111,6 +119,9 @@ data class PlayerUiState(
     val subtitleTracks: List<PlayerTrackOption> = emptyList(),
     val selectedSubtitleTrackId: String? = null,
     val subtitlesEnabled: Boolean = true,
+    val subtitleDelayMs: Long = 0L,
+    val subtitleCues: List<PlayerSubtitleCue> = emptyList(),
+    val activeMedia3Cues: String = "",
     val activeFfmpegSubText: String = "",
     val errorMessage: String? = null,
     val videoWidth: Int = 0,

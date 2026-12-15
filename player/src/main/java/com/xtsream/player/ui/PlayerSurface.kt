@@ -3,7 +3,6 @@ package com.xtsream.player.ui
 import android.graphics.Color as AndroidColor
 import android.graphics.SurfaceTexture
 import android.graphics.Typeface
-import android.util.TypedValue
 import android.view.LayoutInflater
 import android.view.Surface
 import android.view.TextureView
@@ -12,17 +11,20 @@ import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,13 +33,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.xtsream.player.R
 import com.xtsream.player.model.PlayerBackendMode
 import com.xtsream.player.model.PlayerResizeMode
+import com.xtsream.player.model.PlayerSubtitleCue
 import com.xtsream.player.model.PlayerSubtitleStyle
-import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -48,6 +49,11 @@ internal fun PlayerSurface(
     subtitleStyle: PlayerSubtitleStyle,
     isFullscreen: Boolean = false,
     subtitlesEnabled: Boolean,
+    selectedSubtitleTrackId: String?,
+    subtitleDelayMs: Long,
+    currentPositionMs: Long,
+    subtitleCues: List<PlayerSubtitleCue>,
+    media3SubtitleText: String,
     ffmpegSubtitleText: String,
     isPlaying: Boolean,
     onAttachFfmpegSurface: (Surface) -> Unit,
@@ -55,23 +61,64 @@ internal fun PlayerSurface(
     onDetachFfmpegSurface: (Surface) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val media3Resize = when (resizeMode) {
         PlayerResizeMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
         PlayerResizeMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
         PlayerResizeMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
     }
 
-    val textArgb = subtitleStyle.textColorArgb.toInt()
-    val bgAlphaInt = (subtitleStyle.backgroundAlpha.coerceIn(0f, 0.90f) * 255f).roundToInt()
-    val rawBgRgb = subtitleStyle.backgroundColorArgb.toInt() and 0x00FFFFFF
-    val bgArgb = if (bgAlphaInt <= 2) AndroidColor.TRANSPARENT else (bgAlphaInt shl 24) or rawBgRgb
-    val edgeType = if (subtitleStyle.edgeShadow) CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW else CaptionStyleCompat.EDGE_TYPE_NONE
-    val typeface = if (subtitleStyle.bold) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
-    val activeBottomDp = if (isFullscreen) subtitleStyle.landscapeBottomDp else subtitleStyle.portraitBottomDp
-    val activeHorizontalOffsetDp = if (isFullscreen) {
-        subtitleStyle.landscapeHorizontalOffsetDp
+    val appSubFontFamily = remember(context, subtitleStyle.bold) {
+        val assetName = if (subtitleStyle.bold) "Bold.otf" else "Medium.otf"
+        val tf = runCatching {
+            Typeface.createFromAsset(context.assets, assetName)
+        }.getOrNull() ?: if (subtitleStyle.bold) Typeface.DEFAULT_BOLD else Typeface.SANS_SERIF
+        FontFamily(tf)
+    }
+
+    val activeFontSizeSp = if (isFullscreen) {
+        subtitleStyle.landscapeFontSizeSp
     } else {
-        subtitleStyle.portraitHorizontalOffsetDp
+        subtitleStyle.portraitFontSizeSp
+    }.coerceIn(10f, 36f)
+
+    val horizontalBias = if (isFullscreen) {
+        subtitleStyle.landscapeHorizontalBias
+    } else {
+        subtitleStyle.portraitHorizontalBias
+    }.coerceIn(-1f, 1f)
+
+    val verticalBias = if (isFullscreen) {
+        subtitleStyle.landscapeVerticalBias
+    } else {
+        subtitleStyle.portraitVerticalBias
+    }.coerceIn(-1f, 1f)
+
+    val rawBgRgb = subtitleStyle.backgroundColorArgb.toInt() and 0x00FFFFFF
+    val textArgb = subtitleStyle.textColorArgb.toInt()
+
+    val displaySubText = remember(
+        backendMode,
+        subtitlesEnabled,
+        selectedSubtitleTrackId,
+        ffmpegSubtitleText,
+        media3SubtitleText,
+        subtitleDelayMs,
+        currentPositionMs,
+        subtitleCues
+    ) {
+        if (!subtitlesEnabled || selectedSubtitleTrackId == null) {
+            ""
+        } else if (backendMode == PlayerBackendMode.FFMPEG_MPV) {
+            ffmpegSubtitleText
+        } else if (subtitleDelayMs != 0L && subtitleCues.isNotEmpty()) {
+            val lookupMs = (currentPositionMs - subtitleDelayMs).coerceAtLeast(0L)
+            subtitleCues
+                .filter { lookupMs in it.startMs..it.endMs }
+                .joinToString("\n") { it.text }
+        } else {
+            media3SubtitleText
+        }
     }
 
     Box(
@@ -93,6 +140,7 @@ internal fun PlayerSurface(
                         useController = false
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                         setShutterBackgroundColor(AndroidColor.BLACK)
+                        subtitleView?.visibility = View.GONE
                         clipChildren = true
                         clipToPadding = true
                         clipToOutline = true
@@ -113,25 +161,9 @@ internal fun PlayerSurface(
                     if (view.resizeMode != media3Resize) {
                         view.resizeMode = media3Resize
                     }
+                    view.subtitleView?.visibility = View.GONE
                     view.clipToOutline = true
                     view.clipChildren = true
-                    view.subtitleView?.apply {
-                        setApplyEmbeddedStyles(!subtitleStyle.bold)
-                        setApplyEmbeddedFontSizes(false)
-                        setStyle(
-                            CaptionStyleCompat(
-                                textArgb,
-                                bgArgb,
-                                AndroidColor.TRANSPARENT,
-                                edgeType,
-                                AndroidColor.BLACK,
-                                typeface
-                            )
-                        )
-                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, subtitleStyle.fontSizeSp)
-                        setBottomPaddingFraction((activeBottomDp / 240f).coerceIn(0.02f, 0.30f))
-                        translationX = activeHorizontalOffsetDp * resources.displayMetrics.density
-                    }
                     view.keepScreenOn = isPlaying
                 },
                 onRelease = { view ->
@@ -170,9 +202,9 @@ internal fun PlayerSurface(
                             }
 
                             override fun onSurfaceTextureDestroyed(surfaceTexture: SurfaceTexture): Boolean {
-                                currentSurface?.let {
-                                    onDetachFfmpegSurface(it)
-                                    runCatching { it.release() }
+                                currentSurface?.let { s ->
+                                    onDetachFfmpegSurface(s)
+                                    runCatching { s.release() }
                                 }
                                 currentSurface = null
                                 return true
@@ -189,14 +221,20 @@ internal fun PlayerSurface(
                     .fillMaxSize()
                     .clipToBounds()
             )
+        }
 
-            if (subtitlesEnabled && ffmpegSubtitleText.isNotBlank()) {
-                val composeBg = Color(rawBgRgb).copy(alpha = subtitleStyle.backgroundAlpha.coerceIn(0f, 0.90f))
+        // Unified Compose subtitle overlay for both MediaCodec & FFmpeg
+        // Supports app bundled font, per-orientation size, and full 100% edge-to-edge placement.
+        if (displaySubText.isNotBlank()) {
+            val composeBg = Color(rawBgRgb).copy(alpha = subtitleStyle.backgroundAlpha.coerceIn(0f, 0.90f))
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp, vertical = 8.dp)
+            ) {
                 Box(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(start = 24.dp, end = 24.dp, bottom = activeBottomDp.dp)
-                        .offset(x = activeHorizontalOffsetDp.dp)
+                        .align(BiasAlignment(horizontalBias = horizontalBias, verticalBias = verticalBias))
                         .then(
                             if (subtitleStyle.backgroundAlpha > 0.02f) {
                                 Modifier
@@ -206,10 +244,11 @@ internal fun PlayerSurface(
                         )
                 ) {
                     Text(
-                        text = ffmpegSubtitleText,
+                        text = displaySubText,
                         style = TextStyle(
                             color = Color(textArgb),
-                            fontSize = subtitleStyle.fontSizeSp.sp,
+                            fontSize = activeFontSizeSp.sp,
+                            fontFamily = appSubFontFamily,
                             fontWeight = if (subtitleStyle.bold) FontWeight.Bold else FontWeight.Medium,
                             textAlign = TextAlign.Center,
                             shadow = if (subtitleStyle.edgeShadow) {

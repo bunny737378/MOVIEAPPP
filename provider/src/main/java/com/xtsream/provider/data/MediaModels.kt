@@ -142,7 +142,11 @@ data class StreamServerItem(
     val subtitleCount: Int = 0,
     val headers: Map<String, String> = emptyMap(),
     val mimeType: String? = null,
-    val subtitles: List<SubtitleTrackItem> = emptyList()
+    val subtitles: List<SubtitleTrackItem> = emptyList(),
+    val sizeBytes: Long? = null,
+    val languages: List<String> = emptyList(),
+    val fullTitle: String? = null,
+    val seeders: Int? = null
 )
 
 fun SearchResponse.toMediaCardItem(

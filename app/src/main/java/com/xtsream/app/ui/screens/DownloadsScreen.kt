@@ -1,8 +1,6 @@
 package com.xtsream.app.ui.screens
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +9,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -21,9 +18,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -34,6 +31,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -56,21 +59,13 @@ import com.xtsream.app.ui.theme.AppColors
 import com.xtsream.provider.data.MediaCardItem
 import java.util.Locale
 
-private sealed class CompletedDisplayEntry {
-    data class Single(val item: DownloadItem) : CompletedDisplayEntry()
-    data class SeriesGroup(
-        val groupKey: String,
-        val seriesTitle: String,
-        val posterUrl: String?,
-        val headers: Map<String, String>,
-        val episodes: List<DownloadItem>
-    ) : CompletedDisplayEntry()
-}
-
 @Composable
 fun DownloadsScreen(
     onBack: () -> Unit,
-    onPlayDownload: (DownloadItem) -> Unit
+    onPlayDownload: (DownloadItem) -> Unit,
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit = { group ->
+        group.episodes.firstOrNull()?.let(onPlayDownload)
+    }
 ) {
     val downloads by DownloadStore.downloads.collectAsState()
     val totalUsedBytes = remember(downloads) {
@@ -85,39 +80,37 @@ fun DownloadsScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        if (selectedSeriesKey == null) {
-            Row(
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(
+                onClick = onBack,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .size(48.dp)
+                    .testTag("downloads_back_button")
             ) {
-                IconButton(
-                    onClick = onBack,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("downloads_back_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ChevronBack,
-                        contentDescription = "Back",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Downloads",
-                        color = AppColors.TextPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                    Text(
-                        text = "${downloads.size} items · ${formatBytesCompact(totalUsedBytes)}",
-                        color = AppColors.TextMuted,
-                        fontSize = 11.5.sp
-                    )
-                }
+                Icon(
+                    imageVector = AppIcons.ChevronBack,
+                    contentDescription = "Back",
+                    tint = AppColors.Primary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "Downloads",
+                    color = AppColors.TextPrimary,
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = "${downloads.size} items · ${formatBytesCompact(totalUsedBytes)}",
+                    color = AppColors.TextMuted,
+                    fontSize = 11.5.sp
+                )
             }
         }
 
@@ -125,17 +118,21 @@ fun DownloadsScreen(
             selectedSeriesKey = selectedSeriesKey,
             onSelectedSeriesKeyChange = { selectedSeriesKey = it },
             bottomContentPadding = 24.dp,
-            onPlayDownload = onPlayDownload
+            onPlayDownload = onPlayDownload,
+            onOpenOfflineMeta = onOpenOfflineMeta
         )
     }
 }
 
 @Composable
 fun DownloadsContent(
-    selectedSeriesKey: String?,
-    onSelectedSeriesKeyChange: (String?) -> Unit,
+    @Suppress("UNUSED_PARAMETER") selectedSeriesKey: String?,
+    @Suppress("UNUSED_PARAMETER") onSelectedSeriesKeyChange: (String?) -> Unit,
     bottomContentPadding: Dp = 24.dp,
-    onPlayDownload: (DownloadItem) -> Unit
+    onPlayDownload: (DownloadItem) -> Unit,
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit = { group ->
+        group.episodes.firstOrNull()?.let(onPlayDownload)
+    }
 ) {
     val context = LocalContext.current
     val downloads by DownloadStore.downloads.collectAsState()
@@ -147,109 +144,41 @@ fun DownloadsContent(
         downloads.filter { it.status == DownloadStatus.COMPLETED }
     }
 
-    val (singleEntries, seriesGroupRows) = remember(completedList) {
-        val withSeriesKey = linkedMapOf<String, MutableList<DownloadItem>>()
-        val standalone = mutableListOf<DownloadItem>()
-
+    val completedGridRows = remember(completedList) {
+        val grouped = linkedMapOf<String, MutableList<DownloadItem>>()
         completedList.forEach { item ->
             val key = item.seriesKey?.takeIf { it.isNotBlank() }
                 ?: item.seriesTitle?.takeIf { it.isNotBlank() }?.let { "title::${it.lowercase(Locale.US)}" }
-            if (key != null) {
-                withSeriesKey.getOrPut(key) { mutableListOf() }.add(item)
-            } else {
-                standalone.add(item)
-            }
+                ?: item.mediaKey.ifBlank { item.id }
+            grouped.getOrPut(key) { mutableListOf() }.add(item)
         }
 
-        val groups = mutableListOf<CompletedDisplayEntry.SeriesGroup>()
-        withSeriesKey.forEach { (key, list) ->
-            if (list.size >= 2) {
-                val sorted = list.sortedBy { it.episodeNumber ?: Int.MAX_VALUE }
-                val first = sorted.first()
-                groups.add(
-                    CompletedDisplayEntry.SeriesGroup(
-                        groupKey = key,
-                        seriesTitle = first.seriesTitle?.takeIf { it.isNotBlank() } ?: first.title,
-                        posterUrl = first.seriesPosterUrl ?: first.posterUrl,
-                        headers = first.headers,
-                        episodes = sorted
-                    )
-                )
-            } else {
-                standalone.addAll(list)
-            }
-        }
-        val sortedSingles = standalone.sortedByDescending { it.createdAtMs }
-        sortedSingles to groups.chunked(3)
-    }
-
-    val selectedSeries = remember(selectedSeriesKey, seriesGroupRows) {
-        selectedSeriesKey?.let { key ->
-            seriesGroupRows.flatten().firstOrNull { it.groupKey == key }
-        }
-    }
-
-    BackHandler(enabled = selectedSeries != null) {
-        onSelectedSeriesKeyChange(null)
-    }
-
-    if (selectedSeries != null) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(
-                    onClick = { onSelectedSeriesKeyChange(null) },
-                    modifier = Modifier
-                        .size(44.dp)
-                        .testTag("downloads_series_back_button")
-                ) {
-                    Icon(
-                        imageVector = AppIcons.ChevronBack,
-                        contentDescription = "Back to downloads",
-                        tint = AppColors.Primary,
-                        modifier = Modifier.size(21.dp)
-                    )
+        val entries = grouped.entries.map { (key, list) ->
+            val sorted = list.sortedWith(
+                compareBy<DownloadItem> { it.episodeNumber ?: Int.MAX_VALUE }
+                    .thenByDescending { it.createdAtMs }
+            )
+            val first = sorted.first()
+            val resolvedMetaUrl = first.seriesKey?.takeIf { it.isNotBlank() }
+                ?: when {
+                    first.mediaKey.startsWith("movie::") -> first.mediaKey.removePrefix("movie::")
+                    first.mediaKey.startsWith("ep::") -> first.mediaKey.removePrefix("ep::").substringBefore("::")
+                    else -> ""
                 }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = selectedSeries.seriesTitle,
-                        color = AppColors.TextPrimary,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = "Episodes (${selectedSeries.episodes.size})",
-                        color = AppColors.TextMuted,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Medium
-                    )
-                }
-            }
+            OfflineMetaGroup(
+                groupKey = key,
+                title = first.seriesTitle?.takeIf { it.isNotBlank() } ?: first.title,
+                posterUrl = first.seriesPosterUrl ?: first.posterUrl,
+                headers = first.headers,
+                mediaType = first.mediaType,
+                apiKey = first.apiKey,
+                apiName = first.apiName,
+                metaUrl = resolvedMetaUrl,
+                episodes = sorted
+            )
+        }.sortedByDescending { grp -> grp.episodes.maxOfOrNull { it.createdAtMs } ?: 0L }
 
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = bottomContentPadding),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                items(selectedSeries.episodes, key = { "series_ep_${it.id}" }) { epItem ->
-                    CompletedDownloadCard(
-                        item = epItem,
-                        onPlay = { onPlayDownload(epItem) },
-                        onDelete = {
-                            DownloadManagerController.delete(context, epItem.id)
-                            AppToastManager.showSuccess("Offline file deleted")
-                        }
-                    )
-                }
-            }
-        }
-        return
+        entries.chunked(3)
     }
 
     if (downloads.isEmpty()) {
@@ -281,7 +210,7 @@ fun DownloadsContent(
                         modifier = Modifier.size(26.dp)
                     )
                 }
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.size(14.dp))
                 Text(
                     text = "No Offline Downloads",
                     color = AppColors.TextPrimary,
@@ -289,7 +218,7 @@ fun DownloadsContent(
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(6.dp))
+                Spacer(modifier = Modifier.size(6.dp))
                 Text(
                     text = "Tap Download on any movie or episode to choose quality, audio tracks, and subtitles.",
                     color = AppColors.TextSecondary,
@@ -303,7 +232,23 @@ fun DownloadsContent(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+            .drawWithContent {
+                drawContent()
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Transparent,
+                            0.03f to Color.Black,
+                            0.89f to Color.Black,
+                            1.0f to Color.Transparent
+                        )
+                    ),
+                    blendMode = BlendMode.DstIn
+                )
+            },
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = bottomContentPadding),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -330,10 +275,10 @@ fun DownloadsContent(
             }
         }
 
-        if (completedList.isNotEmpty()) {
+        if (completedGridRows.isNotEmpty()) {
             item(key = "header_completed") {
                 Text(
-                    text = "COMPLETED (${completedList.size})",
+                    text = "OFFLINE LIBRARY (${completedList.size})",
                     color = AppColors.TextMuted,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
@@ -342,56 +287,50 @@ fun DownloadsContent(
                 )
             }
 
-            if (seriesGroupRows.isNotEmpty()) {
-                items(
-                    items = seriesGroupRows,
-                    key = { row -> "series_row_${row.joinToString("_") { it.groupKey }}" }
-                ) { rowGroups ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        rowGroups.forEach { group ->
-                            val cardItem = remember(group) {
-                                MediaCardItem(
-                                    title = group.seriesTitle,
-                                    url = group.groupKey,
-                                    apiName = "",
-                                    apiKey = "",
-                                    posterUrl = group.posterUrl,
-                                    posterHeaders = group.headers,
-                                    type = "Series",
-                                    shortType = "Series",
-                                    isHorizontal = false
-                                )
-                            }
-                            PosterCard(
-                                item = cardItem,
-                                showTitle = true,
-                                topRightBadgeText = "${group.episodes.size} EP",
-                                topRightBadgeBgColor = AppColors.Accent,
-                                topRightBadgeTextColor = AppColors.OnPrimary,
-                                hideSubDubBadges = true,
-                                modifier = Modifier.weight(1f),
-                                onClick = { onSelectedSeriesKeyChange(group.groupKey) }
+            items(
+                items = completedGridRows,
+                key = { row -> "offline_row_${row.joinToString("_") { it.groupKey }}" }
+            ) { rowGroups ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    rowGroups.forEach { group ->
+                        val isMultiEpisode = group.episodes.size >= 2
+                        val primary = group.episodes.first()
+                        val cardItem = remember(group, isMultiEpisode) {
+                            MediaCardItem(
+                                title = group.title,
+                                url = group.metaUrl.ifBlank { group.groupKey },
+                                apiName = group.apiName,
+                                apiKey = group.apiKey,
+                                posterUrl = group.posterUrl,
+                                posterHeaders = group.headers,
+                                type = group.mediaType?.takeIf { it.isNotBlank() }
+                                    ?: if (isMultiEpisode) "Series" else "Movie",
+                                shortType = group.mediaType?.takeIf { it.isNotBlank() }
+                                    ?: if (isMultiEpisode) "Series" else "Movie",
+                                score = primary.episodeScore,
+                                isHorizontal = false
                             )
                         }
-                        repeat(3 - rowGroups.size) {
-                            Spacer(modifier = Modifier.weight(1f))
-                        }
+                        PosterCard(
+                            item = cardItem,
+                            showTitle = true,
+                            topRightBadgeText = if (isMultiEpisode) "${group.episodes.size} EP" else null,
+                            topRightBadgeBgColor = AppColors.Accent,
+                            topRightBadgeTextColor = AppColors.OnPrimary,
+                            hideSubDubBadges = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("offline_grid_card_${group.groupKey}"),
+                            onClick = { onOpenOfflineMeta(group) }
+                        )
+                    }
+                    repeat(3 - rowGroups.size) {
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
-            }
-
-            items(singleEntries, key = { "done_${it.id}" }) { item ->
-                CompletedDownloadCard(
-                    item = item,
-                    onPlay = { onPlayDownload(item) },
-                    onDelete = {
-                        DownloadManagerController.delete(context, item.id)
-                        AppToastManager.showSuccess("Offline file deleted")
-                    }
-                )
             }
         }
     }
@@ -419,8 +358,9 @@ private fun ActiveDownloadCard(
             score = item.episodeScore,
             hasSub = item.hasSub,
             hasDub = item.hasDub,
+            mediaType = item.mediaType,
             notchBgColor = AppColors.SurfaceCard,
-            modifier = Modifier.width(138.dp)
+            modifier = Modifier.width(136.dp)
         )
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -457,26 +397,49 @@ private fun ActiveDownloadCard(
                     }
                 }
 
-                IconButton(
-                    onClick = {
-                        if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
-                            onPause()
-                        } else {
-                            onResume()
-                        }
-                    },
-                    modifier = Modifier.size(34.dp)
+                // CircularProgressIndicator around the pause/resume control
+                Box(
+                    modifier = Modifier.size(38.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = when (item.status) {
-                            DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> AppIcons.Pause
-                            DownloadStatus.FAILED -> AppIcons.Refresh
-                            else -> AppIcons.Play
+                    if (item.progress > 0f) {
+                        CircularProgressIndicator(
+                            progress = { item.progress.coerceIn(0f, 1f) },
+                            color = AppColors.Accent,
+                            trackColor = AppColors.SurfaceElevated,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
+                        CircularProgressIndicator(
+                            color = AppColors.Accent,
+                            trackColor = AppColors.SurfaceElevated,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    IconButton(
+                        onClick = {
+                            if (item.status == DownloadStatus.DOWNLOADING || item.status == DownloadStatus.QUEUED) {
+                                onPause()
+                            } else {
+                                onResume()
+                            }
                         },
-                        contentDescription = "Pause or Resume",
-                        tint = AppColors.Accent,
-                        modifier = Modifier.size(18.dp)
-                    )
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = when (item.status) {
+                                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED -> AppIcons.Pause
+                                DownloadStatus.FAILED -> AppIcons.Refresh
+                                else -> AppIcons.Play
+                            },
+                            contentDescription = "Pause or Resume",
+                            tint = AppColors.Accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
 
                 IconButton(
@@ -490,27 +453,6 @@ private fun ActiveDownloadCard(
                         modifier = Modifier.size(17.dp)
                     )
                 }
-            }
-
-            if (item.progress > 0f) {
-                LinearProgressIndicator(
-                    progress = { item.progress.coerceIn(0f, 1f) },
-                    color = AppColors.Accent,
-                    trackColor = AppColors.SurfaceElevated,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                )
-            } else if (item.status == DownloadStatus.DOWNLOADING) {
-                LinearProgressIndicator(
-                    color = AppColors.Accent,
-                    trackColor = AppColors.SurfaceElevated,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                )
             }
 
             Row(
@@ -548,112 +490,5 @@ private fun ActiveDownloadCard(
                 )
             }
         }
-    }
-}
-
-@Composable
-private fun CompletedDownloadCard(
-    item: DownloadItem,
-    onPlay: () -> Unit,
-    onDelete: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(AppColors.SurfaceCard)
-            .clickable { onPlay() }
-            .padding(10.dp)
-            .testTag("completed_download_card_${item.id}"),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        NotchedEpisodeThumbnail(
-            imageUrl = item.posterUrl,
-            headers = item.headers,
-            episodeNumber = item.episodeNumber,
-            score = item.episodeScore,
-            hasSub = item.hasSub,
-            hasDub = item.hasDub,
-            isDownloaded = true,
-            notchBgColor = AppColors.SurfaceCard,
-            modifier = Modifier.width(138.dp)
-        )
-
-        Spacer(modifier = Modifier.width(12.dp))
-
-        Column(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            val displayTitle = when {
-                item.episodeNumber != null && !item.title.startsWith("Episode", ignoreCase = true) ->
-                    "${item.episodeNumber}. ${item.title}"
-                else -> item.title
-            }
-            Text(
-                text = displayTitle,
-                color = AppColors.TextPrimary,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                lineHeight = 18.sp
-            )
-
-            val exactBytes = item.totalBytes.takeIf { it > 0L } ?: item.downloadedBytes
-            val infoLine1 = listOfNotNull(
-                item.runtimeMinutes?.takeIf { it > 0 }?.let { "${it}m" },
-                item.releaseDate?.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
-            if (infoLine1.isNotBlank()) {
-                Text(
-                    text = infoLine1,
-                    color = AppColors.TextSecondary,
-                    fontSize = 11.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-
-            val infoLine2 = listOfNotNull(
-                if (item.durationMs > 0L) formatDurationCompact(item.durationMs) else null,
-                formatBytesCompact(exactBytes),
-                item.qualityLabel.takeIf { it.isNotBlank() }
-            ).joinToString(" · ")
-            if (infoLine2.isNotBlank()) {
-                Text(
-                    text = infoLine2,
-                    color = AppColors.TextMuted,
-                    fontSize = 10.5.sp,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        IconButton(
-            onClick = onDelete,
-            modifier = Modifier.size(40.dp)
-        ) {
-            Icon(
-                imageVector = AppIcons.Delete,
-                contentDescription = "Delete offline download",
-                tint = AppColors.TextMuted,
-                modifier = Modifier.size(18.dp)
-            )
-        }
-    }
-}
-
-private fun formatDurationCompact(durationMs: Long): String {
-    if (durationMs <= 0L) return ""
-    val totalSec = durationMs / 1000L
-    val h = totalSec / 3600L
-    val m = (totalSec % 3600L) / 60L
-    val s = totalSec % 60L
-    return if (h > 0L) {
-        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
-    } else {
-        String.format(Locale.US, "%02d:%02d", m, s)
     }
 }

@@ -125,9 +125,9 @@ internal object PlayerIcons {
         width = 1.8f
     )
 
-    // Exact custom "Adjust" SVG rotated 45 degrees
+    // Exact custom "Adjust" SVG rotated 90 degrees
     val Tune: ImageVector = ImageVector.Builder("snora_tune", 24.dp, 24.dp, 12f, 12f).apply {
-        group(rotate = 45f, pivotX = 6f, pivotY = 6f) {
+        group(rotate = 90f, pivotX = 6f, pivotY = 6f) {
             addPath(
                 pathData = PathParser().parsePathString("M7,7 a1.5,1.5 0 1,0 3,0 a1.5,1.5 0 1,0 -3,0").toNodes(),
                 fill = null,
@@ -149,6 +149,53 @@ internal object PlayerIcons {
             )
         }
     }.build()
+
+    val Movie: ImageVector = ImageVector.Builder("snora_movie", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(
+            pathData = PathParser().parsePathString("M8.02 21.34h7.96c2.2 0 3.3 0 4.08-.55a3 3 0 0 0 .72-.72c.55-.78.55-1.88.55-4.08s0-3.3-.55-4.08a3 3 0 0 0-.72-.72c-.78-.55-1.88-.55-4.08-.55H8.02c-2.2 0-3.3 0-4.08.55a3 3 0 0 0-.72.72c-.55.78-.55 1.88-.55 4.08s0 3.3.55 4.08a3 3 0 0 0 .72.72c.78.55 1.88.55 4.08.55").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+        addPath(
+            pathData = PathParser().parsePathString("m5.63 10.4l13.86-3.7a4 4 0 0 0 1.1-.39c.36-.25.6-.66.64-1.1c.02-.27-.06-.56-.22-1.15a4 4 0 0 0-.38-1.1a1.5 1.5 0 0 0-1.12-.64c-.25-.02-.55.06-1.14.21L4.51 6.25c-.59.16-.88.24-1.1.38c-.36.26-.6.67-.64 1.12c-.02.25.06.55.22 1.14s.24.88.38 1.1c.26.36.67.6 1.12.64c.25.02.55-.06 1.14-.22M9.4 5.02L8.12 9.5m7.77-6.12L14.6 7.85").toNodes(),
+            fill = null,
+            stroke = white,
+            strokeLineWidth = 1.6f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+    }.build()
+
+    val Tv: ImageVector = outlined(
+        "snora_tv",
+        "M5.25,6.25 H18.75 A2.5,2.5 0 0 1 21.25,8.75 V16.25 A2.5,2.5 0 0 1 18.75,18.75 H5.25 A2.5,2.5 0 0 1 2.75,16.25 V8.75 A2.5,2.5 0 0 1 5.25,6.25 Z",
+        "M8.25 2.75L12 6.25l3.75-3.5m-7.5 18.5h7.5",
+        width = 1.6f
+    )
+
+    val Anime: ImageVector = filled(
+        "snora_anime",
+        24f,
+        "M17.813 4.653h.854q2.266.08 3.773 1.574Q23.946 7.72 24 9.987v7.36q-.054 2.266-1.56 3.773c-1.506 1.507-2.262 1.524-3.773 1.56H5.333q-2.266-.054-3.773-1.56C.053 19.614.036 18.858 0 17.347v-7.36q.054-2.267 1.56-3.76t3.773-1.574h.774l-1.174-1.12a1.23 1.23 0 0 1-.373-.906q0-.534.373-.907l.027-.027q.4-.373.92-.373t.92.373L9.653 4.44q.107.106.187.213h4.267a.8.8 0 0 1 .16-.213l2.853-2.747q.4-.373.92-.373c.347 0 .662.151.929.4s.391.551.391.907q0 .532-.373.906zM5.333 7.24q-1.12.027-1.88.773q-.76.748-.786 1.894v7.52q.026 1.146.786 1.893t1.88.773h13.334q1.12-.026 1.88-.773t.786-1.893v-7.52q-.026-1.147-.786-1.894t-1.88-.773zM8 11.107q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q0-.56.386-.947q.387-.386.947-.386m8 0q.56 0 .933.373q.375.374.4.96v1.173q-.025.586-.4.96q-.373.375-.933.374c-.56-.001-.684-.125-.933-.374q-.375-.373-.4-.96V12.44q.025-.586.4-.96q.373-.373.933-.373"
+    )
+
+    val Live: ImageVector = outlined(
+        "snora_live",
+        "M5.25,9.25 H18.75 A2.5,2.5 0 0 1 21.25,11.75 V16.25 A2.5,2.5 0 0 1 18.75,18.75 H5.25 A2.5,2.5 0 0 1 2.75,16.25 V11.75 A2.5,2.5 0 0 1 5.25,9.25 Z",
+        "m11.02 12.3l2.46 1.4q.52.3 0 .6l-2.46 1.4q-.52.3-.52-.3v-2.8q0-.6.52-.3m-3.77 6.45v2.5m9.5-2.5v2.5M10 6.5a3 3 0 0 1 4 0M8 4.27a6 6 0 0 1 8 0",
+        width = 1.6f
+    )
+
+    val SyncClock: ImageVector = outlined(
+        "snora_sync_clock",
+        "M12,7V12L15.2,14",
+        "M12,4A8,8 0 1,1 5.6,7.2",
+        "M5.2,4.4V7.6H8.4",
+        width = 1.8f
+    )
 
     // Exact custom "caption" SVG
     val SubtitlesOn: ImageVector = filled(

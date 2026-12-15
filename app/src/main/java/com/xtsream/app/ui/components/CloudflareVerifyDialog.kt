@@ -265,7 +265,7 @@ fun CloudflareVerifyDialog() {
             }
 
             if (!isMinimized) {
-                HorizontalDivider(thickness = 0.5.dp, color = AppColors.Divider)
+                Spacer(modifier = Modifier.height(1.dp))
 
                 Box(
                     modifier = Modifier

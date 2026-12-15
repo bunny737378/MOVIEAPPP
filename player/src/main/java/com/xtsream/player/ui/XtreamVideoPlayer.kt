@@ -54,6 +54,7 @@ fun XtreamVideoPlayer(
     subtitleStyle: PlayerSubtitleStyle = PlayerSubtitleStyle(),
     audioServerFilter: String? = null,
     onAudioServerFilterChange: (String?) -> Unit = {},
+    isPortraitMenuOpen: Boolean = false,
     surfaceModifier: Modifier = Modifier,
     modifier: Modifier = Modifier,
     onFullscreenChange: (Boolean) -> Unit,
@@ -72,6 +73,20 @@ fun XtreamVideoPlayer(
     val state by engine.uiState.collectAsState()
     var activeDrawer by remember { mutableStateOf(ActivePlayerDrawer.None) }
     var isLocked by remember { mutableStateOf(false) }
+    var wasPlayingBeforeMenu by remember { mutableStateOf(false) }
+
+    val anyOverlayOpen = (isFullscreen && activeDrawer != ActivePlayerDrawer.None) || isPortraitMenuOpen
+    LaunchedEffect(anyOverlayOpen) {
+        if (anyOverlayOpen) {
+            if (state.isPlaying) {
+                wasPlayingBeforeMenu = true
+                engine.pause()
+            }
+        } else if (wasPlayingBeforeMenu) {
+            wasPlayingBeforeMenu = false
+            engine.playIfPrepared()
+        }
+    }
 
     LaunchedEffect(isFullscreen) {
         if (!isFullscreen) {
@@ -80,7 +95,6 @@ fun XtreamVideoPlayer(
         }
     }
 
-    // Apply landscape orientation & transient immersive bars cleanly when entering/exiting fullscreen
     DisposableEffect(isFullscreen, activity, view) {
         if (activity != null) {
             val controller = WindowCompat.getInsetsController(activity.window, view)
@@ -97,7 +111,6 @@ fun XtreamVideoPlayer(
         onDispose { }
     }
 
-    // Always restore orientation, system bars, and default screen brightness if player leaves screen
     DisposableEffect(activity, view) {
         onDispose {
             if (activity != null) {
@@ -149,6 +162,11 @@ fun XtreamVideoPlayer(
             subtitleStyle = subtitleStyle,
             isFullscreen = isFullscreen,
             subtitlesEnabled = state.subtitlesEnabled,
+            selectedSubtitleTrackId = state.selectedSubtitleTrackId,
+            subtitleDelayMs = state.subtitleDelayMs,
+            currentPositionMs = state.currentPositionMs,
+            subtitleCues = state.subtitleCues,
+            media3SubtitleText = state.activeMedia3Cues,
             ffmpegSubtitleText = state.activeFfmpegSubText,
             isPlaying = state.isPlaying,
             onAttachFfmpegSurface = engine::attachFfmpegSurface,
@@ -163,7 +181,7 @@ fun XtreamVideoPlayer(
             state = state,
             isFullscreen = isFullscreen,
             isLocked = isLocked,
-            hasMenuOpen = activeDrawer != ActivePlayerDrawer.None,
+            hasMenuOpen = activeDrawer != ActivePlayerDrawer.None || isPortraitMenuOpen,
             hasEpisodes = episodes.isNotEmpty(),
             hasServers = servers.isNotEmpty(),
             glassContainer = glassContainer,
@@ -240,6 +258,8 @@ fun XtreamVideoPlayer(
                 onSelectVideoTrack = { engine.selectVideoTrack(it) },
                 onSelectAudioTrack = { engine.selectAudioTrack(it) },
                 onSelectSubtitleTrack = { engine.selectSubtitleTrack(it) },
+                onShiftSubtitleDelay = { engine.shiftSubtitleDelay(it) },
+                onSetSubtitleDelay = { engine.setSubtitleDelayMs(it) },
                 onSelectSpeed = { engine.setPlaybackSpeed(it) },
                 onDismiss = { activeDrawer = ActivePlayerDrawer.None }
             )

@@ -52,6 +52,7 @@ private enum class SettingsSubPage {
     Root,
     Appearance,
     Playback,
+    Network,
     Storage
 }
 
@@ -215,11 +216,28 @@ fun SettingsScreen(
                                         badgeShape = ExpressiveBadgeShape.Scallop,
                                         badgeColor = BadgeCobalt,
                                         title = "Player and audio",
-                                        subtitle = "Subtitles, caption styling, and DNS",
+                                        subtitle = "Subtitles and caption styling",
                                         shape = connectedGroupShape(0, 1),
                                         trailingIcon = AppIcons.ChevronRight,
                                         modifier = Modifier.testTag("settings_root_playback_row"),
                                         onClick = { subPage = SettingsSubPage.Playback }
+                                    )
+                                }
+                            }
+
+                            item(key = "group_internet") {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    SettingsSectionHeader(title = "INTERNET")
+                                    ExpressiveSettingsRow(
+                                        icon = AppIcons.Dns,
+                                        badgeShape = ExpressiveBadgeShape.Pebble,
+                                        badgeColor = BadgeTeal,
+                                        title = "Network",
+                                        subtitle = "DNS over HTTPS • $currentDnsLabel",
+                                        shape = connectedGroupShape(0, 1),
+                                        trailingIcon = AppIcons.ChevronRight,
+                                        modifier = Modifier.testTag("settings_root_network_row"),
+                                        onClick = { subPage = SettingsSubPage.Network }
                                     )
                                 }
                             }
@@ -323,10 +341,24 @@ fun SettingsScreen(
                                     DualSubtitlePreviewCard(style = subtitleStyle)
                                 }
                             }
+                        }
+                    }
+                }
 
-                            item(key = "playback_dns") {
+                SettingsSubPage.Network -> {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                        SettingsSubPageTopBar(
+                            title = "Network",
+                            onBack = { subPage = SettingsSubPage.Root }
+                        )
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
+                        ) {
+                            item(key = "network_dns") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(title = "NETWORK & PRIVACY")
+                                    SettingsSectionHeader(title = "DNS & PRIVACY")
                                     ExpressiveSettingsRow(
                                         icon = AppIcons.Dns,
                                         badgeShape = ExpressiveBadgeShape.Pebble,

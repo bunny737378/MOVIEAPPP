@@ -14,6 +14,7 @@ import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -23,8 +24,11 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -69,12 +73,16 @@ import com.xtsream.app.ui.components.AppBottomBar
 import com.xtsream.app.ui.components.AppToastHost
 import com.xtsream.app.ui.components.CloudflareVerifyDialog
 import com.xtsream.app.ui.components.GlassBackdropBox
+import com.xtsream.app.ui.components.LocalRootGlassContext
 import com.xtsream.app.ui.components.MainTab
+import com.xtsream.app.ui.components.RootGlassContext
 import com.xtsream.app.ui.components.glassBlurSource
 import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.screens.BlurSettingsScreen
 import com.xtsream.app.ui.screens.DownloadsScreen
 import com.xtsream.app.ui.screens.HomeScreen
+import com.xtsream.app.ui.screens.OfflineMetaGroup
+import com.xtsream.app.ui.screens.OfflineMetaScreen
 import com.xtsream.app.ui.screens.ProvidersScreen
 import com.xtsream.app.ui.screens.SearchScreen
 import com.xtsream.app.ui.screens.SeeAllScreen
@@ -99,6 +107,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 private sealed class AppOverlay(val id: Long = System.nanoTime()) {
     class SeeAll(val source: SeeAllSource) : AppOverlay()
     class Meta(val item: MediaCardItem, val originBounds: Rect? = null) : AppOverlay()
+    class OfflineMeta(val group: OfflineMetaGroup) : AppOverlay()
     class BlurSettings : AppOverlay()
     class Downloads : AppOverlay()
 }
@@ -316,6 +325,10 @@ private fun MovieAppRoot(
         overlayStack.add(AppOverlay.Downloads())
     }
 
+    fun openOfflineMeta(group: OfflineMetaGroup) {
+        overlayStack.add(AppOverlay.OfflineMeta(group))
+    }
+
     val backProgress = remember { Animatable(0f) }
     var backSwipeEdge by remember { mutableIntStateOf(BackEventCompat.EDGE_LEFT) }
     val closingOverlayIds = remember { mutableStateMapOf<Long, Boolean>() }
@@ -388,83 +401,102 @@ private fun MovieAppRoot(
         }
     }
 
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppColors.Background)
+    CompositionLocalProvider(
+        LocalRootGlassContext provides RootGlassContext(tabGlassState, blurRadius)
     ) {
-        val rootWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val rootHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(AppColors.Background)
+        ) {
+            val rootWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+            val rootHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
 
-        // Main Tabs Layer — all tabs render behind a permanently mounted frosted-glass AppBottomBar
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .glassBlurSource(tabGlassState)
-                    .background(AppColors.Background)
-            ) {
-                when (selectedTab) {
-                    MainTab.Home -> HomeScreen(
-                        homeViewModel = homeViewModel,
-                        glassState = tabGlassState,
-                        blurRadiusDp = blurRadius,
-                        barsVisible = homeBarsVisible,
-                        onBarsVisibilityChange = { homeBarsVisible = it },
-                        onMediaClick = ::openMeta,
-                        onSeeAllSection = { section ->
-                            val provider = ProviderController.activeProvider.value ?: return@HomeScreen
-                            val mpRef = section.mainPageRef ?: return@HomeScreen
-                            openSeeAll(
-                                SeeAllSource.HomeCategory(
-                                    apiKey = provider.key,
-                                    apiName = provider.apiName,
-                                    displayName = provider.shortDisplayName,
-                                    title = section.title,
-                                    mainPageRef = mpRef,
-                                    initialItems = section.items,
-                                    hasNext = section.hasNext
-                                )
-                            )
+            // Main Tabs Layer — all tabs render behind a permanently mounted frosted-glass AppBottomBar
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .glassBlurSource(tabGlassState)
+                        .background(AppColors.Background)
+                ) {
+                    AnimatedContent(
+                        targetState = selectedTab,
+                        transitionSpec = {
+                            val forward = targetState.ordinal >= initialState.ordinal
+                            val inShift = if (forward) { it: Int -> it / 5 } else { it: Int -> -it / 5 }
+                            val outShift = if (forward) { it: Int -> -it / 6 } else { it: Int -> it / 6 }
+                            (slideInHorizontally(tween(220), inShift) + fadeIn(tween(180)))
+                                .togetherWith(slideOutHorizontally(tween(180), outShift) + fadeOut(tween(140)))
                         },
-                        onOpenProviders = ::openProvidersTab,
-                        onSearchActiveProvider = { info ->
-                            searchViewModel.focusProviderScope(info.key)
-                            selectedTab = MainTab.Search
+                        label = "bottom_tab_slide"
+                    ) { currentTab ->
+                        when (currentTab) {
+                            MainTab.Home -> HomeScreen(
+                                homeViewModel = homeViewModel,
+                                glassState = tabGlassState,
+                                blurRadiusDp = blurRadius,
+                                barsVisible = homeBarsVisible,
+                                onBarsVisibilityChange = { homeBarsVisible = it },
+                                onMediaClick = ::openMeta,
+                                onSeeAllSection = { section ->
+                                    val provider = ProviderController.activeProvider.value ?: return@HomeScreen
+                                    val mpRef = section.mainPageRef ?: return@HomeScreen
+                                    openSeeAll(
+                                        SeeAllSource.HomeCategory(
+                                            apiKey = provider.key,
+                                            apiName = provider.apiName,
+                                            displayName = provider.shortDisplayName,
+                                            title = section.title,
+                                            mainPageRef = mpRef,
+                                            initialItems = section.items,
+                                            hasNext = section.hasNext
+                                        )
+                                    )
+                                },
+                                onOpenProviders = ::openProvidersTab,
+                                onSearchActiveProvider = { info, query ->
+                                    searchViewModel.focusProviderScope(info.key)
+                                    if (!query.isNullOrBlank()) {
+                                        searchViewModel.executeSearch(query)
+                                    }
+                                    selectedTab = MainTab.Search
+                                }
+                            )
+
+                            MainTab.Search -> SearchScreen(
+                                searchViewModel = searchViewModel,
+                                onMediaClick = ::openMeta,
+                                onSeeAllGroup = { group, query ->
+                                    openSeeAll(
+                                        SeeAllSource.SearchProvider(
+                                            apiKey = group.providerKey,
+                                            apiName = group.apiName,
+                                            displayName = group.displayName,
+                                            query = query,
+                                            initialItems = group.items,
+                                            hasNext = group.hasMore
+                                        )
+                                    )
+                                },
+                                onOpenProviders = ::openProvidersTab
+                            )
+
+                            MainTab.Library -> WatchlistScreen(
+                                onMediaClick = ::openMeta,
+                                onPlayOfflineDownload = onPlayOfflineDownload,
+                                onOpenOfflineMeta = ::openOfflineMeta
+                            )
+
+                            MainTab.Providers -> ProvidersScreen(onBack = null)
+
+                            MainTab.Settings -> SettingsScreen(
+                                isTabActiveTop = localVideoSource == null && overlayStack.isEmpty(),
+                                onOpenBlurSettings = ::openBlurSettings
+                            )
                         }
-                    )
-
-                    MainTab.Search -> SearchScreen(
-                        searchViewModel = searchViewModel,
-                        onMediaClick = ::openMeta,
-                        onSeeAllGroup = { group, query ->
-                            openSeeAll(
-                                SeeAllSource.SearchProvider(
-                                    apiKey = group.providerKey,
-                                    apiName = group.apiName,
-                                    displayName = group.displayName,
-                                    query = query,
-                                    initialItems = group.items,
-                                    hasNext = group.hasMore
-                                )
-                            )
-                        },
-                        onOpenProviders = ::openProvidersTab
-                    )
-
-                    MainTab.Library -> WatchlistScreen(
-                        onMediaClick = ::openMeta,
-                        onPlayOfflineDownload = onPlayOfflineDownload
-                    )
-
-                    MainTab.Providers -> ProvidersScreen(onBack = null)
-
-                    MainTab.Settings -> SettingsScreen(
-                        isTabActiveTop = localVideoSource == null && overlayStack.isEmpty(),
-                        onOpenBlurSettings = ::openBlurSettings
-                    )
+                    }
                 }
-            }
 
             // Permanently composed Bottom Navigation Bar so GPU RenderEffect blur NEVER resets to 0 on scroll!
             val showBottomBar = selectedTab != MainTab.Home || homeBarsVisible
@@ -508,7 +540,8 @@ private fun MovieAppRoot(
                     onFinishClose = { popOverlayById(overlay.id) },
                     onMediaClick = ::openMeta,
                     onOpenDownloads = ::openDownloads,
-                    onPlayOfflineDownload = onPlayOfflineDownload
+                    onPlayOfflineDownload = onPlayOfflineDownload,
+                    onOpenOfflineMeta = ::openOfflineMeta
                 )
             }
         }
@@ -526,6 +559,7 @@ private fun MovieAppRoot(
         AppToastHost(
             modifier = Modifier.align(Alignment.TopCenter)
         )
+        }
     }
 }
 
@@ -588,6 +622,7 @@ private fun LocalVideoPlayerOverlay(
     val currentBlur by rememberUpdatedState(blurRadius)
     val currentSubStyle by rememberUpdatedState(subtitleStyle)
     val currentNavBg by rememberUpdatedState(AppColors.NavBarBg)
+    val currentShowPortraitMenu by rememberUpdatedState(showPortraitMenu)
 
     val sharedPlayer = remember(playerEngine, playerGlassState) {
         movableContentOf {
@@ -597,6 +632,7 @@ private fun LocalVideoPlayerOverlay(
                 episodes = emptyList(),
                 servers = emptyList(),
                 subtitleStyle = currentSubStyle,
+                isPortraitMenuOpen = currentShowPortraitMenu,
                 glassContainer = { mod, shape, content ->
                     GlassBackdropBox(
                         glassState = playerGlassState,
@@ -678,6 +714,8 @@ private fun LocalVideoPlayerOverlay(
                             onSelectVideoTrack = { playerEngine.selectVideoTrack(it) },
                             onSelectAudioTrack = { playerEngine.selectAudioTrack(it) },
                             onSelectSubtitleTrack = { playerEngine.selectSubtitleTrack(it) },
+                            onShiftSubtitleDelay = { playerEngine.shiftSubtitleDelay(it) },
+                            onSetSubtitleDelay = { playerEngine.setSubtitleDelayMs(it) },
                             onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
                             onCycleResizeMode = { playerEngine.cycleResizeMode() },
                             onDismiss = { showPortraitMenu = false },
@@ -714,7 +752,8 @@ private fun OverlayAnimatedLayer(
     onFinishClose: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit,
-    onPlayOfflineDownload: (DownloadItem) -> Unit
+    onPlayOfflineDownload: (DownloadItem) -> Unit,
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit
 ) {
     val density = LocalDensity.current
     val animProgress = remember(overlay.id) { Animatable(0f) }
@@ -839,7 +878,8 @@ private fun OverlayAnimatedLayer(
             onBack = { if (!isClosing) onStartClose() },
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads,
-            onPlayOfflineDownload = onPlayOfflineDownload
+            onPlayOfflineDownload = onPlayOfflineDownload,
+            onOpenOfflineMeta = onOpenOfflineMeta
         )
     }
 }
@@ -851,7 +891,8 @@ private fun RenderOverlayScreen(
     onBack: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit,
-    onPlayOfflineDownload: (DownloadItem) -> Unit
+    onPlayOfflineDownload: (DownloadItem) -> Unit,
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit
 ) {
     when (overlay) {
         is AppOverlay.SeeAll -> SeeAllScreen(
@@ -866,12 +907,19 @@ private fun RenderOverlayScreen(
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads
         )
+        is AppOverlay.OfflineMeta -> OfflineMetaScreen(
+            group = overlay.group,
+            onBack = onBack,
+            onPlayDownload = onPlayOfflineDownload,
+            onOpenOnlineMeta = { onlineItem -> onMediaClick(onlineItem, null) }
+        )
         is AppOverlay.BlurSettings -> BlurSettingsScreen(
             onBack = onBack
         )
         is AppOverlay.Downloads -> DownloadsScreen(
             onBack = onBack,
-            onPlayDownload = onPlayOfflineDownload
+            onPlayDownload = onPlayOfflineDownload,
+            onOpenOfflineMeta = onOpenOfflineMeta
         )
     }
 }

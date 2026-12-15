@@ -78,13 +78,9 @@ internal fun SleekSeekBar(
     }
     val bufferedFraction = (bufferedMs.toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
-    val trackHeight by animateDpAsState(
-        targetValue = if (isDragging) 6.5.dp else if (flushBottom) 3.4.dp else 3.8.dp,
-        animationSpec = tween(durationMillis = 140),
-        label = "seekbar_track_height"
-    )
+    val trackHeight = if (flushBottom) 3.6.dp else 3.8.dp
     val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.42f else 1.0f,
+        targetValue = if (isDragging) 1.32f else 1.0f,
         animationSpec = spring(
             dampingRatio = Spring.DampingRatioMediumBouncy,
             stiffness = Spring.StiffnessMedium
@@ -95,7 +91,7 @@ internal fun SleekSeekBar(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(if (flushBottom) 22.dp else 28.dp)
+            .height(if (flushBottom) 24.dp else 28.dp)
             .onSizeChanged { barWidthPx = it.width.toFloat().coerceAtLeast(1f) }
             .pointerInput(durationMs) {
                 detectTapGestures { offset ->
@@ -143,12 +139,12 @@ internal fun SleekSeekBar(
         Canvas(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (flushBottom) 16.dp else trackHeight)
+                .height(if (flushBottom) 24.dp else 28.dp)
         ) {
             val th = trackHeight.toPx()
-            val baseThumbRadius = 6.5.dp.toPx() * thumbScale
+            val baseThumbRadius = 6.2.dp.toPx() * thumbScale
             val centerY = if (flushBottom) {
-                (size.height - th / 2f).coerceAtMost(size.height - baseThumbRadius * 0.45f)
+                (size.height - baseThumbRadius - 1.5.dp.toPx()).coerceIn(baseThumbRadius, size.height - baseThumbRadius)
             } else {
                 size.height / 2f
             }
@@ -183,11 +179,10 @@ internal fun SleekSeekBar(
             if (isDragging) {
                 drawCircle(
                     color = accent.copy(alpha = 0.28f),
-                    radius = baseThumbRadius * 1.55f,
+                    radius = baseThumbRadius * 1.48f,
                     center = Offset(thumbCenterX, thumbY)
                 )
             }
-            // Single clean filled thumb without any outer ring/stroke
             drawCircle(
                 color = accent,
                 radius = baseThumbRadius,

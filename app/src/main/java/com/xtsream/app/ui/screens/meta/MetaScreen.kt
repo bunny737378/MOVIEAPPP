@@ -102,7 +102,9 @@ fun MetaScreen(
     val state by vm.uiState.collectAsState()
     val streamState by vm.streamState.collectAsState()
     val watchlist by WatchlistStore.watchlist.collectAsState()
-    val isSaved = remember(watchlist, item.url) { watchlist.any { it.url == item.url } }
+    val isSaved = remember(watchlist, item.url, state.data?.url) {
+        WatchlistStore.isInWatchlist(item.url, state.data?.url)
+    }
 
     Box(
         modifier = Modifier
@@ -177,6 +179,8 @@ fun MetaScreen(
                     },
                     onDismissPlayerOnly = { vm.dismissPlayer() },
                     onToggleWatchlist = {
+                        val totalEps = meta.seasons.sumOf { it.episodes.size }
+                        val singleMovieLike = meta.isMovieLike || totalEps <= 1
                         val saveItem = MediaCardItem(
                             title = meta.title,
                             url = meta.url,
@@ -184,19 +188,20 @@ fun MetaScreen(
                             apiKey = meta.apiKey.ifBlank { item.apiKey },
                             posterUrl = meta.posterUrl ?: item.posterUrl,
                             posterHeaders = meta.posterHeaders.ifEmpty { item.posterHeaders },
-                            type = meta.typeLabel,
-                            shortType = item.shortType,
+                            type = if (singleMovieLike && totalEps <= 1) "Movie" else meta.typeLabel,
+                            shortType = if (singleMovieLike && totalEps <= 1) "Movie" else item.shortType,
                             quality = item.quality,
                             score = meta.score ?: item.score,
-                            year = meta.year ?: item.year
+                            year = meta.year ?: item.year,
+                            episodeCount = totalEps.takeIf { it > 1 }
                         )
-                        val added = WatchlistStore.toggleWatchlist(saveItem)
+                        val added = WatchlistStore.toggleWatchlist(saveItem, alternateUrl = item.url)
                         AppToastManager.showSuccess(
                             if (added) "Saved to Library" else "Removed from Library"
                         )
                     },
-                    onEpisodeClick = { ep -> vm.openStreamsForEpisode(meta, ep) },
-                    onMovieServersClick = { vm.openStreamsForMovie(meta) },
+                    onEpisodeClick = { ep, offlineDl -> vm.openStreamsForEpisode(meta, ep, offlineDownload = offlineDl) },
+                    onMovieServersClick = { offlineDl -> vm.openStreamsForMovie(meta, offlineDownload = offlineDl) },
                     onSelectServer = { srv -> vm.selectServer(srv) },
                     onSelectServerId = { srvId -> vm.selectServerById(srvId) },
                     onMinimizeStreams = { vm.minimizeStreams() },
@@ -220,8 +225,8 @@ private fun MetaLoadedContent(
     onBack: () -> Unit,
     onDismissPlayerOnly: () -> Unit,
     onToggleWatchlist: () -> Unit,
-    onEpisodeClick: (MetaEpisodeItem) -> Unit,
-    onMovieServersClick: () -> Unit,
+    onEpisodeClick: (MetaEpisodeItem, DownloadItem?) -> Unit,
+    onMovieServersClick: (DownloadItem?) -> Unit,
     onSelectServer: (StreamServerItem) -> Unit,
     onSelectServerId: (String) -> Unit,
     onMinimizeStreams: () -> Unit,
@@ -285,7 +290,7 @@ private fun MetaLoadedContent(
                             it.status == DownloadStatus.QUEUED ||
                             it.status == DownloadStatus.PAUSED
                     }
-                    ?: list.firstOrNull()
+                    ?: list.first()
             }
     }
 
@@ -348,40 +353,45 @@ private fun MetaLoadedContent(
         if (streamState.activeKey == null) {
             playerEngine.clear()
         } else if (selectedServer != null) {
-            val mergedSubs = (selectedServer.subtitles + streamState.subtitles)
-                .filter { it.url.isNotBlank() }
-                .distinctBy { it.url.trim() }
-                .map { sub ->
-                    PlayerSubtitleSource(
-                        id = sub.id,
-                        label = sub.label,
-                        language = sub.language,
-                        url = sub.url,
-                        mimeType = sub.mimeType,
-                        headers = sub.headers
-                    )
+            if (selectedServer.id.startsWith("offline::") && streamState.offlineSource != null) {
+                playerEngine.loadAndPrebuffer(streamState.offlineSource)
+            } else {
+                val mergedSubs = (selectedServer.subtitles + streamState.subtitles)
+                    .filter { it.url.isNotBlank() }
+                    .distinctBy { it.url.trim() }
+                    .map { sub ->
+                        PlayerSubtitleSource(
+                            id = sub.id,
+                            label = sub.label,
+                            language = sub.language,
+                            url = sub.url,
+                            mimeType = sub.mimeType,
+                            headers = sub.headers
+                        )
+                    }
+
+                val epLabel = if (streamState.barLabel != "Movie") {
+                    "${streamState.barLabel} • ${streamState.subtitle}"
+                } else {
+                    ""
                 }
 
-            val epLabel = if (streamState.barLabel != "Movie") {
-                "${streamState.barLabel} • ${streamState.subtitle}"
-            } else {
-                selectedServer.name
-            }
-
-            playerEngine.loadAndPrebuffer(
-                PlaybackSource(
-                    id = "${streamState.activeKey}::${selectedServer.id}",
-                    title = meta.title,
-                    episodeLabel = epLabel,
-                    streamUrl = selectedServer.url,
-                    headers = selectedServer.headers,
-                    mimeType = selectedServer.mimeType,
-                    qualityLabel = selectedServer.qualityLabel,
-                    audioTag = selectedServer.audioTag,
-                    typeBadge = selectedServer.typeBadge,
-                    externalSubtitles = mergedSubs
+                playerEngine.loadAndPrebuffer(
+                    PlaybackSource(
+                        id = "${streamState.activeKey}::${selectedServer.id}",
+                        title = meta.title,
+                        episodeLabel = epLabel,
+                        streamUrl = selectedServer.url,
+                        headers = selectedServer.headers,
+                        mimeType = selectedServer.mimeType,
+                        qualityLabel = selectedServer.qualityLabel,
+                        audioTag = selectedServer.audioTag,
+                        typeBadge = selectedServer.typeBadge,
+                        externalSubtitles = mergedSubs,
+                        mediaType = meta.typeLabel
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -498,6 +508,8 @@ private fun MetaLoadedContent(
     val currentSubtitleStyle by rememberUpdatedState(subtitleStyle)
     val currentNavBg by rememberUpdatedState(AppColors.NavBarBg)
     val currentAudioFilter by rememberUpdatedState(audioServerFilter)
+    val currentPortraitMenuOpen by rememberUpdatedState(showPortraitMenuSheet)
+    val currentDownloadsMap by rememberUpdatedState(downloadByMediaKey)
 
     val sharedVideoPlayer = remember(playerEngine, playerGlassState) {
         movableContentOf {
@@ -509,6 +521,7 @@ private fun MetaLoadedContent(
                 subtitleStyle = currentSubtitleStyle,
                 audioServerFilter = currentAudioFilter,
                 onAudioServerFilterChange = { audioServerFilter = it },
+                isPortraitMenuOpen = currentPortraitMenuOpen,
                 glassContainer = { mod, shape, content ->
                     GlassBackdropBox(
                         glassState = playerGlassState,
@@ -538,7 +551,8 @@ private fun MetaLoadedContent(
                         val sIdx = currentSeasonsState.indexOfFirst { s -> s.episodes.contains(targetEp) }
                         if (sIdx >= 0) selectedSeasonIndex = sIdx
                         playerEngine.stopImmediatelyForSwitch()
-                        onEpisodeClick(targetEp)
+                        val epDl = currentDownloadsMap["ep::${meta.url}::${targetEp.data}"]
+                        onEpisodeClick(targetEp, epDl)
                     }
                 },
                 onSelectServer = onSelectServerId
@@ -637,7 +651,8 @@ private fun MetaLoadedContent(
                         },
                         onMovieServersClick = {
                             activePanel = ActiveMetaPanel.None
-                            onMovieServersClick()
+                            val movieDl = downloadByMediaKey["movie::${meta.url}"]
+                            onMovieServersClick(movieDl)
                         },
                         onDownloadMovie = {
                             if (streamState.isExpanded) onMinimizeStreams()
@@ -648,19 +663,13 @@ private fun MetaLoadedContent(
                 }
 
                 if (hasEpisodes) {
-                    item(key = "seasons_and_episodes_header") {
-                        MetaSeasonsAndEpisodesHeader(
-                            seasons = seasons,
-                            selectedSeasonIndex = safeSeasonIndex,
+                    item(key = "episodes_header") {
+                        MetaEpisodesHeader(
                             episodeCount = baseSeasonEpisodes.size,
                             rawChunksCount = rawEpisodeChunks.size,
                             selectedRangeIndex = safeRangeIndex,
                             chunkSize = chunkSize,
                             episodeLayout = episodeLayout,
-                            onSelectSeason = { idx ->
-                                selectedSeasonIndex = idx
-                                selectedRangeIndex = 0
-                            },
                             onOpenRangePicker = {
                                 if (streamState.isExpanded) onMinimizeStreams()
                                 activePanel = ActiveMetaPanel.Range
@@ -675,6 +684,19 @@ private fun MetaLoadedContent(
                         )
                     }
 
+                    if (seasons.size > 1) {
+                        item(key = "seasons_row") {
+                            MetaSeasonsRow(
+                                seasons = seasons,
+                                selectedSeasonIndex = safeSeasonIndex,
+                                onSelectSeason = { idx ->
+                                    selectedSeasonIndex = idx
+                                    selectedRangeIndex = 0
+                                }
+                            )
+                        }
+                    }
+
                     when (episodeLayout) {
                         EpisodeLayoutMode.Detailed -> {
                             itemsIndexed(
@@ -686,6 +708,7 @@ private fun MetaLoadedContent(
                                     episode = ep,
                                     fallbackPoster = episodeThumbFallback,
                                     headers = meta.posterHeaders,
+                                    mediaType = meta.typeLabel,
                                     isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
                                     downloadItem = epDownload,
                                     onDownloadClick = {
@@ -697,7 +720,7 @@ private fun MetaLoadedContent(
                                     onClick = {
                                         activePanel = ActiveMetaPanel.None
                                         playerEngine.stopImmediatelyForSwitch()
-                                        onEpisodeClick(ep)
+                                        onEpisodeClick(ep, epDownload)
                                     }
                                 )
                             }
@@ -710,12 +733,20 @@ private fun MetaLoadedContent(
                                     rowEpisodes = gridRows[rowIdx],
                                     fallbackPoster = episodeThumbFallback,
                                     headers = meta.posterHeaders,
+                                    metaUrl = meta.url,
+                                    downloadByMediaKey = downloadByMediaKey,
                                     activeEpisodeData = streamState.activeEpisodeData,
+                                    onDownloadClick = { ep ->
+                                        if (streamState.isExpanded) onMinimizeStreams()
+                                        downloadEpisodeTarget = ep
+                                        activePanel = ActiveMetaPanel.DownloadPicker
+                                    },
                                     onLongHoldPreview = { target -> previewEpisode = target },
                                     onEpisodeClick = { ep ->
                                         activePanel = ActiveMetaPanel.None
                                         playerEngine.stopImmediatelyForSwitch()
-                                        onEpisodeClick(ep)
+                                        val epDl = downloadByMediaKey["ep::${meta.url}::${ep.data}"]
+                                        onEpisodeClick(ep, epDl)
                                     }
                                 )
                             }
@@ -832,6 +863,7 @@ private fun MetaLoadedContent(
                 isSaved = isSaved,
                 hasEpisodes = hasEpisodes,
                 isMovieLike = meta.isMovieLike || !meta.movieDataUrl.isNullOrBlank(),
+                mediaType = meta.typeLabel,
                 activeStreamLabel = activeStreamLabel,
                 isStreamExpanded = streamState.isExpanded,
                 glassState = metaGlassState,
@@ -847,7 +879,8 @@ private fun MetaLoadedContent(
                 },
                 onMovieServersClick = {
                     activePanel = ActiveMetaPanel.None
-                    onMovieServersClick()
+                    val movieDl = downloadByMediaKey["movie::${meta.url}"]
+                    onMovieServersClick(movieDl)
                 },
                 onToggleWatchlist = onToggleWatchlist,
                 onOpenDescription = { activePanel = ActiveMetaPanel.Description },
@@ -888,7 +921,7 @@ private fun MetaLoadedContent(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = AppIcons.ArrowUp,
+                        imageVector = AppIcons.ChevronUp,
                         contentDescription = "Scroll to top",
                         tint = AppColors.Primary,
                         modifier = Modifier.size(20.dp)
@@ -958,6 +991,7 @@ private fun MetaLoadedContent(
         ) {
             StreamServersPanelBody(
                 streamState = streamState,
+                episodeHeaderLabel = streamState.barLabel.takeIf { it != "Movie" && it.isNotBlank() },
                 onSelectServer = onSelectServer,
                 onRetry = onRetryStreams
             )
@@ -990,10 +1024,11 @@ private fun MetaLoadedContent(
                 isDownloaded = previewDl?.status == DownloadStatus.COMPLETED,
                 glassState = metaGlassState,
                 blurRadiusDp = blurRadius,
+                mediaType = meta.typeLabel,
                 onPlay = {
                     activePanel = ActiveMetaPanel.None
                     playerEngine.stopImmediatelyForSwitch()
-                    onEpisodeClick(previewEp)
+                    onEpisodeClick(previewEp, previewDl)
                 },
                 onDismiss = { previewEpisode = null }
             )
@@ -1018,6 +1053,8 @@ private fun MetaLoadedContent(
                 onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
                 onCycleResizeMode = { playerEngine.cycleResizeMode() },
                 onDismiss = { showPortraitMenuSheet = false },
+                onShiftSubtitleDelay = { playerEngine.shiftSubtitleDelay(it) },
+                onSetSubtitleDelay = { playerEngine.setSubtitleDelayMs(it) },
                 glassContainer = { mod, shape, content ->
                     GlassBackdropBox(
                         glassState = metaGlassState,
@@ -1060,6 +1097,7 @@ private fun MetaScrollMorphStickyBar(
     isSaved: Boolean,
     hasEpisodes: Boolean,
     isMovieLike: Boolean,
+    mediaType: String? = null,
     activeStreamLabel: String?,
     isStreamExpanded: Boolean,
     glassState: GlassBlurState,
@@ -1151,7 +1189,7 @@ private fun MetaScrollMorphStickyBar(
                 } else {
                     if (!hasEpisodes && isMovieLike) {
                         MetaCurvedActionButton(
-                            icon = AppIcons.Play,
+                            icon = AppIcons.mediaTypeIcon(mediaType),
                             label = "Servers",
                             filled = true,
                             tag = "meta_morph_servers_button",

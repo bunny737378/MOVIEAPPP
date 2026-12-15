@@ -741,7 +741,16 @@ object ProviderController {
         } else {
             hostInfo
         }
-        val resolvedAudio = audioTag ?: detectAudioTag("$cleanName $cleanSource")
+        val combinedText = "$cleanName $cleanSource"
+        val resolvedAudio = audioTag ?: detectAudioTag(combinedText)
+        val parsedSize = parseSizeBytesFromText(combinedText)
+        val parsedLangs = detectLanguagesFromText(combinedText)
+        val parsedSeeders = parseSeedersFromText(combinedText)
+        val displayFullTitle = if (!cleanSource.equals(cleanName, ignoreCase = true)) {
+            "$cleanName\n$cleanSource"
+        } else {
+            cleanName
+        }
         return StreamServerItem(
             id = "${cleanUrl}_${cleanName}_${resolvedAudio.orEmpty()}",
             name = cleanName,
@@ -754,7 +763,11 @@ object ProviderController {
             subtitleCount = currentSubs.size,
             headers = getAllHeaders(),
             mimeType = resolvedMime,
-            subtitles = currentSubs
+            subtitles = currentSubs,
+            sizeBytes = parsedSize,
+            languages = parsedLangs,
+            fullTitle = displayFullTitle,
+            seeders = parsedSeeders
         )
     }
 
@@ -774,7 +787,8 @@ object ProviderController {
             else -> "DIRECT"
         }
         val displayTitle = rawName.replace('\n', ' ').trim().ifBlank { addonName }
-        val sizeStr = videoSize?.takeIf { it > 0L }?.let { formatBytesCompact(it) }
+        val parsedSizeBytes = videoSize?.takeIf { it > 0L } ?: parseSizeBytesFromText(combinedText)
+        val sizeStr = parsedSizeBytes?.let { formatBytesCompact(it) }
         val descLine = rawTitle.replace("\n", " • ").trim().takeIf { it.isNotBlank() && it != displayTitle }
         val extra = listOfNotNull(sizeStr, descLine).joinToString(" • ").ifBlank { null }
         val streamSubs = subtitles.mapIndexed { idx, s ->
@@ -787,6 +801,9 @@ object ProviderController {
                 headers = headers
             )
         }
+        val parsedLangs = detectLanguagesFromText(combinedText)
+        val parsedSeeders = parseSeedersFromText(combinedText)
+        val untruncatedTitle = rawTitle.takeIf { it.isNotBlank() } ?: rawName.takeIf { it.isNotBlank() } ?: displayTitle
         return StreamServerItem(
             id = "${addonName}_${link}_${fileIdx ?: 0}",
             name = displayTitle,
@@ -799,7 +816,11 @@ object ProviderController {
             subtitleCount = maxOf(subtitlesCount, streamSubs.size),
             headers = headers,
             mimeType = inferVideoMimeType(link),
-            subtitles = streamSubs
+            subtitles = streamSubs,
+            sizeBytes = parsedSizeBytes,
+            languages = parsedLangs,
+            fullTitle = untruncatedTitle,
+            seeders = parsedSeeders
         )
     }
 
@@ -848,9 +869,57 @@ object ProviderController {
         }
     }
 
+    private fun parseSizeBytesFromText(text: String): Long? {
+        val match = Regex("""(\d+(?:[.,]\d+)?)\s*(TB|TiB|GB|GiB|MB|MiB|KB|KiB)\b""", RegexOption.IGNORE_CASE)
+            .find(text) ?: return null
+        val num = match.groupValues[1].replace(',', '.').toDoubleOrNull() ?: return null
+        val unit = match.groupValues[2].uppercase(java.util.Locale.US)
+        val multiplier = when (unit) {
+            "TB", "TIB" -> 1024.0 * 1024.0 * 1024.0 * 1024.0
+            "GB", "GIB" -> 1024.0 * 1024.0 * 1024.0
+            "MB", "MIB" -> 1024.0 * 1024.0
+            "KB", "KIB" -> 1024.0
+            else -> 1.0
+        }
+        return (num * multiplier).toLong().takeIf { it > 0L }
+    }
+
+    private fun parseSeedersFromText(text: String): Int? {
+        val match = Regex("""(?:👤|seed(?:er)?s?)[\s:]*(\d+)""", RegexOption.IGNORE_CASE)
+            .find(text) ?: return null
+        return match.groupValues[1].toIntOrNull()
+    }
+
+    private fun detectLanguagesFromText(text: String): List<String> {
+        val lower = text.lowercase()
+        val found = linkedSetOf<String>()
+        if (Regex("""\bdual[\s._-]?audio\b""").containsMatchIn(lower)) found.add("Dual Audio")
+        if (Regex("""\bmulti[\s._-]?audio\b""").containsMatchIn(lower)) found.add("Multi Audio")
+        if (text.contains("🇺🇸") || text.contains("🇬🇧") || Regex("""\b(english|eng)\b""").containsMatchIn(lower)) found.add("English")
+        if (text.contains("🇮🇳") || Regex("""\b(hindi|hin)\b""").containsMatchIn(lower)) found.add("Hindi")
+        if (text.contains("🇯🇵") || Regex("""\b(japanese|jap|jpn)\b""").containsMatchIn(lower)) found.add("Japanese")
+        if (text.contains("🇰🇷") || Regex("""\b(korean|kor)\b""").containsMatchIn(lower)) found.add("Korean")
+        if (text.contains("🇪🇸") || text.contains("🇲🇽") || Regex("""\b(spanish|esp|spa|latino|castellano)\b""").containsMatchIn(lower)) found.add("Spanish")
+        if (text.contains("🇫🇷") || Regex("""\b(french|fre|fra|vff|truefrench)\b""").containsMatchIn(lower)) found.add("French")
+        if (text.contains("🇩🇪") || Regex("""\b(german|ger|deu)\b""").containsMatchIn(lower)) found.add("German")
+        if (text.contains("🇮🇹") || Regex("""\b(italian|ita)\b""").containsMatchIn(lower)) found.add("Italian")
+        if (text.contains("🇵🇹") || text.contains("🇧🇷") || Regex("""\b(portuguese|por|pt-br)\b""").containsMatchIn(lower)) found.add("Portuguese")
+        if (text.contains("🇷🇺") || Regex("""\b(russian|rus)\b""").containsMatchIn(lower)) found.add("Russian")
+        if (text.contains("🇨🇳") || Regex("""\b(chinese|chi|zho|mandarin|cantonese)\b""").containsMatchIn(lower)) found.add("Chinese")
+        if (text.contains("🇸🇦") || Regex("""\b(arabic|ara)\b""").containsMatchIn(lower)) found.add("Arabic")
+        if (text.contains("🇹🇷") || Regex("""\b(turkish|tur)\b""").containsMatchIn(lower)) found.add("Turkish")
+        if (Regex("""\btamil\b""").containsMatchIn(lower)) found.add("Tamil")
+        if (Regex("""\btelugu\b""").containsMatchIn(lower)) found.add("Telugu")
+        if (Regex("""\bmalayalam\b""").containsMatchIn(lower)) found.add("Malayalam")
+        if (Regex("""\bpunjabi\b""").containsMatchIn(lower)) found.add("Punjabi")
+        return found.toList()
+    }
+
     private fun detectAudioTag(text: String): String? {
         val lower = text.lowercase()
         return when {
+            Regex("""\bdual[\s._-]?audio\b""").containsMatchIn(lower) -> "Dual Audio"
+            Regex("""\bmulti[\s._-]?audio\b""").containsMatchIn(lower) -> "Multi Audio"
             Regex("\\bdub(bed)?\\b").containsMatchIn(lower) -> "Dub"
             Regex("\\bsub(bed)?\\b").containsMatchIn(lower) -> "Sub"
             else -> null

@@ -1,8 +1,12 @@
 package com.xtsream.app.ui.screens
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -15,6 +19,9 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
@@ -22,18 +29,28 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,42 +64,56 @@ import com.xtsream.app.ui.components.ErrorStateView
 import com.xtsream.app.ui.components.GlassBackdropBox
 import com.xtsream.app.ui.components.GlassBlurState
 import com.xtsream.app.ui.components.M3ContainedLoadingIndicator
+import com.xtsream.app.ui.components.M3InlineSpinner
 import com.xtsream.app.ui.components.M3LoadingView
+import com.xtsream.app.ui.components.MediaListRowCard
 import com.xtsream.app.ui.components.PosterCard
 import com.xtsream.app.ui.components.ProviderPickerSheet
 import com.xtsream.app.ui.components.buildCoilRequest
 import com.xtsream.app.ui.components.glassBlurSource
 import com.xtsream.app.ui.components.rememberGlassBlurState
 import com.xtsream.app.ui.theme.AppColors
+import com.xtsream.app.ui.theme.LocalAppFontFamily
 import com.xtsream.app.viewmodel.HomeViewModel
+import com.xtsream.app.viewmodel.SearchViewModel
 import com.xtsream.provider.controller.ProviderController
 import com.xtsream.provider.data.HomeSection
 import com.xtsream.provider.data.MediaCardItem
 import com.xtsream.provider.data.ProviderInfo
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(
     homeViewModel: HomeViewModel,
-    glassState: GlassBlurState,
+    @Suppress("UNUSED_PARAMETER") glassState: GlassBlurState,
     blurRadiusDp: Float = 18f,
     barsVisible: Boolean = true,
     onBarsVisibilityChange: (Boolean) -> Unit = {},
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onSeeAllSection: (HomeSection) -> Unit,
     onOpenProviders: () -> Unit,
-    onSearchActiveProvider: (ProviderInfo) -> Unit
+    onSearchActiveProvider: (ProviderInfo, String?) -> Unit
 ) {
     val state by homeViewModel.uiState.collectAsState()
     val loadedProviders by ProviderController.loadedProviders.collectAsState()
     val activeProvider by ProviderController.activeProvider.collectAsState()
     val isBooting by ProviderController.isBooting.collectAsState()
     val watchlist by WatchlistStore.watchlist.collectAsState()
+    val focusManager = LocalFocusManager.current
+    val appFont = LocalAppFontFamily.current
 
     var showProviderPicker by remember { mutableStateOf(false) }
+    var isInlineSearchOpen by remember { mutableStateOf(false) }
+    var inlineQuery by remember { mutableStateOf("") }
+    var inlineLoading by remember { mutableStateOf(false) }
+    var inlineSuggestions by remember { mutableStateOf<List<MediaCardItem>>(emptyList()) }
+    val inlineFocusRequester = remember { FocusRequester() }
+
     val listState = rememberLazyListState()
-    // Dedicated sibling blur state for Home's top bar so it NEVER samples an ancestor GraphicsLayer
     val homeGlassState = rememberGlassBlurState()
 
     val hasHero = !isBooting && loadedProviders.isNotEmpty() && !state.isLoading && state.featuredItems.isNotEmpty()
@@ -106,6 +137,62 @@ fun HomeScreen(
 
     LaunchedEffect(activeProvider?.key) {
         onBarsVisibilityChange(true)
+        isInlineSearchOpen = false
+        inlineQuery = ""
+        inlineSuggestions = emptyList()
+    }
+
+    LaunchedEffect(isInlineSearchOpen) {
+        if (isInlineSearchOpen) {
+            onBarsVisibilityChange(true)
+            delay(80)
+            runCatching { inlineFocusRequester.requestFocus() }
+        } else {
+            inlineQuery = ""
+            inlineSuggestions = emptyList()
+            inlineLoading = false
+        }
+    }
+
+    // Live active-provider inline suggestions (instant local catalog matches + live quickSearch/search fallback)
+    LaunchedEffect(isInlineSearchOpen, inlineQuery, activeProvider?.key) {
+        if (!isInlineSearchOpen) return@LaunchedEffect
+        val trimmed = inlineQuery.trim()
+        val prov = activeProvider ?: return@LaunchedEffect
+        if (trimmed.length < 2) {
+            inlineSuggestions = emptyList()
+            inlineLoading = false
+            return@LaunchedEffect
+        }
+
+        val localPool = (state.featuredItems + state.sections.flatMap { it.items })
+            .distinctBy { it.url }
+            .filter { it.title.contains(trimmed, ignoreCase = true) }
+        if (localPool.isNotEmpty()) {
+            inlineSuggestions = SearchViewModel.sortByRelevance(localPool, trimmed).take(6)
+        }
+
+        inlineLoading = true
+        delay(240)
+        val fetched = withContext(Dispatchers.IO) {
+            withTimeoutOrNull(7_000L) {
+                val quick = if (ProviderController.supportsQuickSearch(prov.key)) {
+                    ProviderController.quickSearch(prov.key, trimmed)
+                } else {
+                    emptyList()
+                }
+                if (quick.isNotEmpty()) quick
+                else ProviderController.searchProvider(prov.key, prov.apiName, trimmed, 1).items
+            }.orEmpty()
+        }
+        val merged = (fetched + localPool).distinctBy { it.url }
+        inlineSuggestions = SearchViewModel.sortByRelevance(merged, trimmed).take(7)
+        inlineLoading = false
+    }
+
+    BackHandler(enabled = isInlineSearchOpen) {
+        focusManager.clearFocus()
+        isInlineSearchOpen = false
     }
 
     val barsVisibleState by rememberUpdatedState(barsVisible)
@@ -116,11 +203,11 @@ fun HomeScreen(
             private var accumulated = 0f
 
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (isInlineSearchOpen) return Offset.Zero
                 val dy = available.y
                 if (kotlin.math.abs(dy) < 0.5f) return Offset.Zero
 
                 if (dy < 0f) {
-                    // Scrolling down -> hide both top bar & bottom nav bar
                     if (accumulated > 0f) accumulated = 0f
                     accumulated += dy
                     if (accumulated < -30f && barsVisibleState &&
@@ -130,7 +217,6 @@ fun HomeScreen(
                         accumulated = 0f
                     }
                 } else {
-                    // Scrolling up slightly -> restore both bars
                     if (accumulated < 0f) accumulated = 0f
                     accumulated += dy
                     if (accumulated > 14f && !barsVisibleState) {
@@ -155,17 +241,11 @@ fun HomeScreen(
                 .background(AppColors.Background)
         ) {
             when {
-                isBooting -> {
-                    M3LoadingView()
-                }
+                isBooting -> M3LoadingView()
 
-                loadedProviders.isEmpty() -> {
-                    EmptyNoProvidersView(onOpenProviders = onOpenProviders)
-                }
+                loadedProviders.isEmpty() -> EmptyNoProvidersView(onOpenProviders = onOpenProviders)
 
-                state.isLoading && state.sections.isEmpty() -> {
-                    M3LoadingView()
-                }
+                state.isLoading && state.sections.isEmpty() -> M3LoadingView()
 
                 state.errorMessage != null && state.sections.isEmpty() -> {
                     ErrorStateView(
@@ -174,89 +254,104 @@ fun HomeScreen(
                     )
                 }
 
-            else -> {
-                val pullState = rememberPullToRefreshState()
-                PullToRefreshBox(
-                    state = pullState,
-                    isRefreshing = state.isRefreshing,
-                    onRefresh = { homeViewModel.refresh() },
-                    indicator = {
-                        val progress = pullState.distanceFraction.coerceIn(0f, 1.2f)
-                        if (state.isRefreshing || progress > 0.08f) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.TopCenter)
-                                    .statusBarsPadding()
-                                    .padding(top = 56.dp)
-                                    .graphicsLayer {
-                                        val s = if (state.isRefreshing) 1f else progress.coerceIn(0.3f, 1f)
-                                        scaleX = s
-                                        scaleY = s
-                                        alpha = if (state.isRefreshing) 1f else progress.coerceIn(0f, 1f)
-                                    }
-                            ) {
-                                M3ContainedLoadingIndicator(
-                                    containerSize = 44.dp,
-                                    indicatorSize = 26.dp
-                                )
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(scrollConnection)
-                ) {
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(bottom = 92.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)
-                    ) {
-                        if (state.featuredItems.isNotEmpty()) {
-                            item(key = "hero_banner") {
-                                key(state.providerKey, state.featuredItems.size) {
-                                    FullBleedHeroSlider(
-                                        items = state.featuredItems,
-                                        watchlistUrls = watchlist.map { it.url }.toSet(),
-                                        onDetailsClick = { item -> onMediaClick(item, null) },
-                                        onToggleBookmark = { item ->
-                                            val added = WatchlistStore.toggleWatchlist(item)
-                                            AppToastManager.showSuccess(
-                                                if (added) "Added to My List" else "Removed from My List"
-                                            )
+                else -> {
+                    val pullState = rememberPullToRefreshState()
+                    PullToRefreshBox(
+                        state = pullState,
+                        isRefreshing = state.isRefreshing,
+                        onRefresh = { homeViewModel.refresh() },
+                        indicator = {
+                            val progress = pullState.distanceFraction.coerceIn(0f, 1.2f)
+                            if (state.isRefreshing || progress > 0.08f) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 56.dp)
+                                        .graphicsLayer {
+                                            val s = if (state.isRefreshing) 1f else progress.coerceIn(0.3f, 1f)
+                                            scaleX = s
+                                            scaleY = s
+                                            alpha = if (state.isRefreshing) 1f else progress.coerceIn(0f, 1f)
                                         }
+                                ) {
+                                    M3ContainedLoadingIndicator(
+                                        containerSize = 44.dp,
+                                        indicatorSize = 26.dp
                                     )
                                 }
                             }
-                        } else {
-                            item(key = "top_spacer") {
-                                Spacer(modifier = Modifier.statusBarsPadding().height(56.dp))
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .nestedScroll(scrollConnection)
+                    ) {
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                                .drawWithContent {
+                                    drawContent()
+                                    drawRect(
+                                        brush = Brush.verticalGradient(
+                                            colorStops = arrayOf(
+                                                0.0f to Color.Black,
+                                                0.89f to Color.Black,
+                                                1.0f to Color.Transparent
+                                            )
+                                        ),
+                                        blendMode = BlendMode.DstIn
+                                    )
+                                },
+                            contentPadding = PaddingValues(bottom = 96.dp),
+                            verticalArrangement = Arrangement.spacedBy(24.dp)
+                        ) {
+                            if (state.featuredItems.isNotEmpty()) {
+                                item(key = "hero_banner") {
+                                    key(state.providerKey, state.featuredItems.size) {
+                                        FullBleedHeroSlider(
+                                            items = state.featuredItems,
+                                            watchlistUrls = watchlist.map { it.url }.toSet(),
+                                            onDetailsClick = { item -> onMediaClick(item, null) },
+                                            onToggleBookmark = { item ->
+                                                val added = WatchlistStore.toggleWatchlist(item)
+                                                AppToastManager.showSuccess(
+                                                    if (added) "Added to My List" else "Removed from My List"
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            } else {
+                                item(key = "top_spacer") {
+                                    Spacer(modifier = Modifier.statusBarsPadding().height(56.dp))
+                                }
+                            }
+
+                            itemsIndexed(state.sections, key = { idx, s -> "${idx}_${s.id}" }) { _, section ->
+                                HomeSectionRow(
+                                    section = section,
+                                    onMediaClick = onMediaClick,
+                                    onSeeAllClick = { onSeeAllSection(section) }
+                                )
                             }
                         }
-
-                        itemsIndexed(state.sections, key = { idx, s -> "${idx}_${s.id}" }) { _, section ->
-                            HomeSectionRow(
-                                section = section,
-                                onMediaClick = onMediaClick,
-                                onSeeAllClick = { onSeeAllSection(section) }
-                            )
-                        }
                     }
-                }
                 }
             }
         }
 
-        // Auto-hiding Top Bar — permanently mounted GlassBackdropBox + animated translation/alpha so blur NEVER resets to 0
+        // Auto-hiding Top Bar with Expanding Inline Frosted Search Pill & Live Suggestions
         if (loadedProviders.isNotEmpty()) {
             var topBarHeightPx by remember { mutableFloatStateOf(0f) }
             val topHiddenFraction by animateFloatAsState(
-                targetValue = if (barsVisible) 0f else 1f,
+                targetValue = if (barsVisible || isInlineSearchOpen) 0f else 1f,
                 animationSpec = tween(durationMillis = 200),
                 label = "homeTopBarSlide"
             )
             val glassRevealAlpha by animateFloatAsState(
-                targetValue = if (isScrolledPastHero) 1f else 0f,
+                targetValue = if (isScrolledPastHero || isInlineSearchOpen) 1f else 0f,
                 animationSpec = tween(durationMillis = 200),
                 label = "homeTopBarGlassAlpha"
             )
@@ -295,58 +390,240 @@ fun HomeScreen(
                         .testTag("home_glass_top_bar")
                 ) {}
 
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .testTag("home_provider_picker_button")
-                                .clickable(
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                ) {
+                    AnimatedContent(
+                        targetState = isInlineSearchOpen,
+                        transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(140))) },
+                        label = "home_inline_search_bar"
+                    ) { searching ->
+                        if (!searching) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .testTag("home_provider_picker_button")
+                                        .clickable(
+                                            enabled = barsVisible,
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null
+                                        ) { showProviderPicker = true }
+                                        .padding(vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = activeProvider?.shortDisplayName ?: "Select Provider",
+                                        color = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
+                                        fontSize = 19.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 240.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = AppIcons.ChevronDown,
+                                        contentDescription = "Switch provider",
+                                        tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.TextSecondary else Color.White.copy(alpha = 0.85f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+
+                                Spacer(modifier = Modifier.weight(1f))
+
+                                IconButton(
+                                    onClick = {
+                                        if (barsVisible && activeProvider != null) {
+                                            isInlineSearchOpen = true
+                                        }
+                                    },
                                     enabled = barsVisible,
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null
-                                ) { showProviderPicker = true }
-                                .padding(vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = activeProvider?.shortDisplayName ?: "Select Provider",
-                                color = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
-                                fontSize = 19.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.widthIn(max = 240.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Icon(
-                                imageVector = AppIcons.ChevronDown,
-                                contentDescription = "Switch provider",
-                                tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.TextSecondary else Color.White.copy(alpha = 0.85f),
-                                modifier = Modifier.size(18.dp)
-                            )
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .testTag("home_search_provider_button")
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.Search,
+                                        contentDescription = "Search this provider",
+                                        tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                GlassBackdropBox(
+                                    glassState = homeGlassState,
+                                    blurRadiusDp = blurRadiusDp,
+                                    shape = RoundedCornerShape(50),
+                                    tintColor = AppColors.SurfaceCard.copy(alpha = 0.78f),
+                                    borderColor = null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(44.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = AppIcons.Search,
+                                            contentDescription = null,
+                                            tint = AppColors.TextMuted,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        BasicTextField(
+                                            value = inlineQuery,
+                                            onValueChange = { inlineQuery = it },
+                                            singleLine = true,
+                                            textStyle = TextStyle(
+                                                color = AppColors.TextPrimary,
+                                                fontSize = 14.5.sp,
+                                                fontFamily = appFont
+                                            ),
+                                            cursorBrush = SolidColor(AppColors.Primary),
+                                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                            keyboardActions = KeyboardActions(
+                                                onSearch = {
+                                                    val q = inlineQuery.trim()
+                                                    focusManager.clearFocus()
+                                                    isInlineSearchOpen = false
+                                                    activeProvider?.let { prov ->
+                                                        onSearchActiveProvider(prov, q.takeIf { it.isNotEmpty() })
+                                                    }
+                                                }
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .focusRequester(inlineFocusRequester)
+                                                .testTag("home_inline_search_input"),
+                                            decorationBox = { inner ->
+                                                if (inlineQuery.isEmpty()) {
+                                                    Text(
+                                                        text = "Search in ${activeProvider?.shortDisplayName ?: "provider"}...",
+                                                        color = AppColors.TextMuted,
+                                                        fontSize = 13.5.sp,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                inner()
+                                            }
+                                        )
+                                        if (inlineLoading) {
+                                            M3InlineSpinner(size = 16.dp)
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                        }
+                                        IconButton(
+                                            onClick = {
+                                                if (inlineQuery.isNotEmpty()) {
+                                                    inlineQuery = ""
+                                                    inlineSuggestions = emptyList()
+                                                } else {
+                                                    focusManager.clearFocus()
+                                                    isInlineSearchOpen = false
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .testTag("home_inline_search_close")
+                                        ) {
+                                            Icon(
+                                                imageVector = AppIcons.Close,
+                                                contentDescription = "Close search",
+                                                tint = AppColors.TextSecondary,
+                                                modifier = Modifier.size(17.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        IconButton(
-                            onClick = { if (barsVisible) activeProvider?.let { onSearchActiveProvider(it) } },
-                            enabled = barsVisible,
+                    // Frosted Quick Suggestions Dropdown when inline search has text
+                    if (isInlineSearchOpen && inlineQuery.trim().length >= 2 &&
+                        (inlineSuggestions.isNotEmpty() || !inlineLoading)
+                    ) {
+                        GlassBackdropBox(
+                            glassState = homeGlassState,
+                            blurRadiusDp = blurRadiusDp,
+                            shape = RoundedCornerShape(18.dp),
+                            tintColor = AppColors.NavBarBg.copy(alpha = 0.86f),
+                            borderColor = null,
                             modifier = Modifier
-                                .size(38.dp)
-                                .testTag("home_search_provider_button")
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 10.dp)
+                                .heightIn(max = 360.dp)
                         ) {
-                            Icon(
-                                imageVector = AppIcons.Search,
-                                contentDescription = "Search this provider",
-                                tint = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
-                                modifier = Modifier.size(21.dp)
-                            )
+                            LazyColumn(
+                                contentPadding = PaddingValues(vertical = 6.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                if (inlineSuggestions.isEmpty()) {
+                                    item(key = "inline_empty") {
+                                        Text(
+                                            text = "Tap Search on keyboard to search all pages",
+                                            color = AppColors.TextSecondary,
+                                            fontSize = 12.5.sp,
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                                        )
+                                    }
+                                } else {
+                                    itemsIndexed(inlineSuggestions, key = { idx, it -> "${idx}_${it.url}" }) { _, item ->
+                                        MediaListRowCard(
+                                            item = item,
+                                            onClick = {
+                                                focusManager.clearFocus()
+                                                isInlineSearchOpen = false
+                                                onMediaClick(item, null)
+                                            }
+                                        )
+                                    }
+                                    item(key = "inline_see_all") {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable {
+                                                    val q = inlineQuery.trim()
+                                                    focusManager.clearFocus()
+                                                    isInlineSearchOpen = false
+                                                    activeProvider?.let { prov ->
+                                                        onSearchActiveProvider(prov, q)
+                                                    }
+                                                }
+                                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Text(
+                                                text = "Search all \"${inlineQuery.trim()}\" in ${activeProvider?.shortDisplayName}",
+                                                color = AppColors.Accent,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -418,7 +695,6 @@ private fun FullBleedHeroSlider(
                         )
                     }
 
-                    // Seamless cinema fade into charcoal background
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

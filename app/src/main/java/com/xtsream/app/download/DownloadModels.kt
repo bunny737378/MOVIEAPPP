@@ -1,5 +1,6 @@
 package com.xtsream.app.download
 
+import android.net.Uri
 import com.xtsream.player.model.PlaybackSource
 import com.xtsream.player.model.PlayerSubtitleSource
 import kotlinx.serialization.Serializable
@@ -72,10 +73,22 @@ data class DownloadItem(
     val runtimeMinutes: Int? = null,
     val releaseDate: String? = null,
     val durationMs: Long = 0L,
-    val mediaType: String? = null
+    val mediaType: String? = null,
+    val apiKey: String = "",
+    val apiName: String = ""
 ) {
     fun toPlaybackSource(): PlaybackSource {
-        val fileUri = File(localMediaPath).toURI().toString()
+        val mediaFile = File(localMediaPath)
+        val fileUri = Uri.fromFile(mediaFile).toString()
+        val lowerPath = localMediaPath.lowercase()
+        val resolvedMime = when {
+            isHls -> "application/x-mpegURL"
+            !mimeType.isNullOrBlank() -> mimeType
+            lowerPath.endsWith(".mkv") -> "video/x-matroska"
+            lowerPath.endsWith(".webm") -> "video/webm"
+            lowerPath.endsWith(".mp4") || lowerPath.endsWith(".m4v") -> "video/mp4"
+            else -> null
+        }
         val extSubs = subtitles.mapNotNull { sub ->
             val f = File(sub.localPath)
             if (!f.exists() || f.length() == 0L) null
@@ -83,7 +96,7 @@ data class DownloadItem(
                 id = sub.id,
                 label = sub.label,
                 language = sub.language,
-                url = f.toURI().toString(),
+                url = Uri.fromFile(f).toString(),
                 mimeType = sub.mimeType
             )
         }
@@ -92,12 +105,13 @@ data class DownloadItem(
             title = seriesTitle?.takeIf { it.isNotBlank() } ?: title,
             episodeLabel = episodeLabel ?: "Offline",
             streamUrl = fileUri,
-            mimeType = if (isHls) "application/x-mpegURL" else mimeType,
+            mimeType = resolvedMime,
             qualityLabel = qualityLabel,
             audioTag = audioLabel,
             typeBadge = "OFFLINE",
             externalSubtitles = extSubs,
-            isLocalFile = true
+            isLocalFile = true,
+            mediaType = mediaType
         )
     }
 }

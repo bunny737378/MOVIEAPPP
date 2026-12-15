@@ -15,7 +15,7 @@
         <scale android:scaleWidth="100%"
             android:scaleGravity="left">
             <shape>
-                <solid android:color="#4DFF0000"/>
+                <solid android:color="#4DF59E0B"/>
                 <corners android:radius="2dp"/>
                 <size android:height="4dp"/>
             </shape>
@@ -27,7 +27,7 @@
         <scale android:scaleWidth="100%"
             android:scaleGravity="left">
             <shape>
-                <solid android:color="#FF0000"/>
+                <solid android:color="#F59E0B"/>
                 <corners android:radius="2dp"/>
                 <size android:height="4dp"/>
             </shape>

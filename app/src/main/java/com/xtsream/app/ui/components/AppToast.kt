@@ -10,7 +10,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,7 +60,7 @@ object AppToastManager {
 
 /**
  * Top notification-style overlay toast popup:
- * - Floats cleanly over all screens below the status bar
+ * - Frosted backdrop glass when root blur context is active
  * - Auto-dismisses after 3 seconds
  * - Interactive swipe UP or swipe LEFT/RIGHT to dismiss
  */
@@ -70,6 +69,7 @@ fun AppToastHost(
     modifier: Modifier = Modifier
 ) {
     val toast by AppToastManager.currentToast.collectAsState()
+    val rootGlass = LocalRootGlassContext.current
     val scope = rememberCoroutineScope()
     val offsetX = remember { Animatable(0f) }
     val offsetY = remember { Animatable(0f) }
@@ -116,65 +116,90 @@ fun AppToastHost(
             val swipeAlpha = (1f - (abs(offsetX.value) / 380f) - ((-offsetY.value).coerceAtLeast(0f) / 160f))
                 .coerceIn(0.15f, 1f)
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 460.dp)
-                    .graphicsLayer {
-                        translationX = offsetX.value
-                        translationY = offsetY.value
-                        alpha = swipeAlpha
-                    }
-                    .pointerInput(current.id) {
-                        detectDragGestures(
-                            onDragEnd = {
-                                scope.launch {
-                                    if (offsetY.value < -55f || abs(offsetX.value) > 150f) {
-                                        AppToastManager.dismiss()
-                                    } else {
-                                        launch { offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
-                                        launch { offsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
-                                    }
-                                }
-                            },
-                            onDragCancel = {
-                                scope.launch {
-                                    launch { offsetX.animateTo(0f, spring()) }
-                                    launch { offsetY.animateTo(0f, spring()) }
+            val toastShape = RoundedCornerShape(18.dp)
+            val gestureModifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 460.dp)
+                .graphicsLayer {
+                    translationX = offsetX.value
+                    translationY = offsetY.value
+                    alpha = swipeAlpha
+                }
+                .pointerInput(current.id) {
+                    detectDragGestures(
+                        onDragEnd = {
+                            scope.launch {
+                                if (offsetY.value < -55f || abs(offsetX.value) > 150f) {
+                                    AppToastManager.dismiss()
+                                } else {
+                                    launch { offsetX.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
+                                    launch { offsetY.animateTo(0f, spring(stiffness = Spring.StiffnessMedium)) }
                                 }
                             }
-                        ) { change, dragAmount ->
-                            change.consume()
+                        },
+                        onDragCancel = {
                             scope.launch {
-                                offsetX.snapTo(offsetX.value + dragAmount.x)
-                                val nextY = (offsetY.value + dragAmount.y).coerceAtMost(24f)
-                                offsetY.snapTo(nextY)
+                                launch { offsetX.animateTo(0f, spring()) }
+                                launch { offsetY.animateTo(0f, spring()) }
                             }
                         }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        scope.launch {
+                            offsetX.snapTo(offsetX.value + dragAmount.x)
+                            val nextY = (offsetY.value + dragAmount.y).coerceAtMost(24f)
+                            offsetY.snapTo(nextY)
+                        }
                     }
-                    .shadow(14.dp, RoundedCornerShape(10.dp))
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.SurfaceElevated)
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = iconTint,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Text(
-                    text = current.text,
-                    color = AppColors.TextPrimary,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    lineHeight = 18.sp,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
+                }
+                .shadow(14.dp, toastShape)
+
+            val innerContent: @Composable () -> Unit = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 15.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = iconTint,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Text(
+                        text = current.text,
+                        color = AppColors.TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        lineHeight = 18.sp,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            if (rootGlass != null) {
+                GlassBackdropBox(
+                    glassState = rootGlass.glassState,
+                    blurRadiusDp = rootGlass.blurRadiusDp.coerceAtLeast(16f),
+                    shape = toastShape,
+                    tintColor = AppColors.SurfaceElevated.copy(alpha = 0.72f),
+                    borderColor = null,
+                    modifier = gestureModifier
+                ) {
+                    innerContent()
+                }
+            } else {
+                Box(
+                    modifier = gestureModifier
+                        .clip(toastShape)
+                        .background(AppColors.SurfaceElevated.copy(alpha = 0.94f))
+                ) {
+                    innerContent()
+                }
             }
         }
     }

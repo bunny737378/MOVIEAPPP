@@ -13,6 +13,9 @@ import com.xtsream.provider.data.TmdbSuggestion
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicLong
 
 enum class SearchDubFilter(val label: String) {
@@ -72,7 +76,7 @@ data class SearchFilters(
 
 data class SearchUiState(
     val query: String = "",
-    val selectedProviderKey: String? = null,
+    val selectedProviderKeys: Set<String> = emptySet(),
     val filters: SearchFilters = SearchFilters(),
     val isSearching: Boolean = false,
     val isLoadingMore: Boolean = false,
@@ -85,11 +89,75 @@ data class SearchUiState(
     val nextPage: Int = 2,
     val hasMoreSingle: Boolean = false,
     val errorMessage: String? = null
-)
+) {
+    val selectedProviderKey: String?
+        get() = selectedProviderKeys.singleOrNull()
+}
 
 class SearchViewModel : ViewModel() {
     companion object {
         private const val TAG = "SearchViewModel"
+        private val NORMALIZE_REGEX = Regex("[^a-z0-9\\s]+")
+        private val WHITESPACE_REGEX = Regex("\\s+")
+
+        fun sortByRelevance(items: List<MediaCardItem>, rawQuery: String): List<MediaCardItem> {
+            val qNorm = normalizeForMatch(rawQuery)
+            if (qNorm.isBlank() || items.size <= 1) return items
+            val qTokens = qNorm.split(' ').filter { it.isNotBlank() }
+            return items
+                .withIndex()
+                .sortedWith(
+                    compareByDescending<IndexedValue<MediaCardItem>> { scoreTitleRelevance(it.value.title, qNorm, qTokens) }
+                        .thenBy { it.index }
+                )
+                .map { it.value }
+        }
+
+        private fun bestGroupScore(group: ProviderSearchGroup, rawQuery: String): Int {
+            val qNorm = normalizeForMatch(rawQuery)
+            if (qNorm.isBlank() || group.items.isEmpty()) return 0
+            val qTokens = qNorm.split(' ').filter { it.isNotBlank() }
+            return group.items.take(5).maxOf { scoreTitleRelevance(it.title, qNorm, qTokens) }
+        }
+
+        private fun normalizeForMatch(input: String): String =
+            input.lowercase(Locale.US)
+                .replace(NORMALIZE_REGEX, " ")
+                .replace(WHITESPACE_REGEX, " ")
+                .trim()
+
+        private fun scoreTitleRelevance(title: String, qNorm: String, qTokens: List<String>): Int {
+            val tNorm = normalizeForMatch(title)
+            if (tNorm.isBlank()) return 0
+            var score = when {
+                tNorm == qNorm -> 10_000
+                tNorm.startsWith("$qNorm ") || tNorm.startsWith(qNorm) -> 8_000
+                (" $tNorm ").contains(" $qNorm ") -> 6_500
+                tNorm.contains(qNorm) -> 5_000
+                else -> 0
+            }
+
+            if (qTokens.isNotEmpty()) {
+                val titleWords = tNorm.split(' ').filter { it.isNotBlank() }
+                var exactWordHits = 0
+                var prefixWordHits = 0
+                var substringHits = 0
+                qTokens.forEach { qt ->
+                    when {
+                        titleWords.any { it == qt } -> exactWordHits++
+                        titleWords.any { it.startsWith(qt) } -> prefixWordHits++
+                        tNorm.contains(qt) -> substringHits++
+                    }
+                }
+                val totalHits = exactWordHits + prefixWordHits + substringHits
+                val ratioScore = (totalHits * 1000) / qTokens.size
+                score += exactWordHits * 350 + prefixWordHits * 200 + substringHits * 100 + ratioScore
+            }
+
+            // Prefer closer title lengths when match tier is equal
+            val lengthDiff = kotlin.math.abs(tNorm.length - qNorm.length).coerceAtMost(80)
+            return (score - lengthDiff).coerceAtLeast(0)
+        }
     }
 
     private val _uiState = MutableStateFlow(SearchUiState())
@@ -102,12 +170,53 @@ class SearchViewModel : ViewModel() {
     private val loadMoreCounter = AtomicLong(0L)
 
     fun focusProviderScope(providerKey: String?) {
+        val keys = if (providerKey.isNullOrBlank()) emptySet() else setOf(providerKey)
         _uiState.update {
             it.copy(
-                selectedProviderKey = providerKey,
+                selectedProviderKeys = keys,
                 tmdbSuggestions = emptyList(),
                 quickSuggestions = emptyList()
             )
+        }
+    }
+
+    fun toggleProviderFilter(providerKey: String) {
+        _uiState.update { current ->
+            val nextKeys = if (providerKey in current.selectedProviderKeys) {
+                current.selectedProviderKeys - providerKey
+            } else {
+                current.selectedProviderKeys + providerKey
+            }
+            current.copy(
+                selectedProviderKeys = nextKeys,
+                tmdbSuggestions = emptyList(),
+                quickSuggestions = emptyList()
+            )
+        }
+        refreshAfterScopeChange()
+    }
+
+    fun selectProviderFilter(providerKey: String?) {
+        val nextKeys = if (providerKey.isNullOrBlank()) emptySet() else setOf(providerKey)
+        if (_uiState.value.selectedProviderKeys == nextKeys) return
+        _uiState.update {
+            it.copy(
+                selectedProviderKeys = nextKeys,
+                tmdbSuggestions = emptyList(),
+                quickSuggestions = emptyList()
+            )
+        }
+        refreshAfterScopeChange()
+    }
+
+    private fun refreshAfterScopeChange() {
+        val state = _uiState.value
+        if (state.query.isNotBlank()) {
+            if (state.hasSearched) {
+                executeSearch()
+            } else {
+                triggerSuggestions(state.query)
+            }
         }
     }
 
@@ -163,8 +272,8 @@ class SearchViewModel : ViewModel() {
             if (ProviderController.supportsQuickSearch(selectedKey)) {
                 quickJob = viewModelScope.launch(Dispatchers.IO) {
                     try {
-                        delay(300)
-                        val mapped = ProviderController.quickSearch(selectedKey, trimmed)
+                        delay(280)
+                        val mapped = sortByRelevance(ProviderController.quickSearch(selectedKey, trimmed), trimmed)
                         if (_uiState.value.selectedProviderKey == selectedKey && _uiState.value.query.trim() == trimmed) {
                             _uiState.update { it.copy(quickSuggestions = mapped) }
                         }
@@ -174,25 +283,20 @@ class SearchViewModel : ViewModel() {
                     }
                 }
             } else {
-                _uiState.update { it.copy(quickSuggestions = emptyList()) }
-            }
-        }
-    }
-
-    fun selectProviderFilter(providerKey: String?) {
-        if (_uiState.value.selectedProviderKey == providerKey) return
-        _uiState.update {
-            it.copy(
-                selectedProviderKey = providerKey,
-                tmdbSuggestions = emptyList(),
-                quickSuggestions = emptyList()
-            )
-        }
-        if (_uiState.value.query.isNotBlank()) {
-            if (_uiState.value.hasSearched) {
-                executeSearch()
-            } else {
-                triggerSuggestions(_uiState.value.query)
+                quickJob = viewModelScope.launch(Dispatchers.IO) {
+                    try {
+                        delay(240)
+                        val list = withTimeoutOrNull(8_000L) {
+                            ProviderController.suggestTmdb(trimmed, limit = 6)
+                        }.orEmpty()
+                        if (_uiState.value.selectedProviderKey == selectedKey && _uiState.value.query.trim() == trimmed) {
+                            _uiState.update { it.copy(tmdbSuggestions = list) }
+                        }
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                    }
+                }
             }
         }
     }
@@ -266,10 +370,17 @@ class SearchViewModel : ViewModel() {
             return
         }
 
-        val singleInfo = resolveSingleTargetInfo()
+        val selectedKeys = _uiState.value.selectedProviderKeys.filter { key ->
+            providers.any { it.key == key }
+        }.toSet()
+        val singleInfo = if (selectedKeys.size == 1) {
+            ProviderController.getProviderByKey(selectedKeys.first())
+        } else null
+
         _uiState.update {
             it.copy(
                 query = q,
+                selectedProviderKeys = selectedKeys,
                 hasSearched = true,
                 isSearching = true,
                 isLoadingMore = false,
@@ -286,7 +397,8 @@ class SearchViewModel : ViewModel() {
         if (singleInfo != null) {
             searchSingleProvider(singleInfo, q, myRequestId)
         } else {
-            searchAllProviders(q, myRequestId)
+            val targetProviders = if (selectedKeys.isEmpty()) providers else providers.filter { it.key in selectedKeys }
+            searchProvidersSubset(targetProviders, q, myRequestId)
         }
     }
 
@@ -301,13 +413,14 @@ class SearchViewModel : ViewModel() {
                 val resp = ProviderController.searchProvider(info.key, info.apiName, query, 1)
                 if (searchRequestCounter.get() != myRequestId) return@launch
 
+                val sorted = sortByRelevance(resp.items, query)
                 _uiState.update {
                     it.copy(
                         isSearching = false,
-                        singleProviderItems = resp.items,
+                        singleProviderItems = sorted,
                         nextPage = 2,
                         hasMoreSingle = resp.hasNext && resp.items.isNotEmpty(),
-                        errorMessage = if (resp.items.isEmpty()) "No matches in ${info.shortDisplayName} for \"$query\"." else null
+                        errorMessage = if (sorted.isEmpty()) "No matches in ${info.shortDisplayName} for \"$query\"." else null
                     )
                 }
             } catch (ce: CancellationException) {
@@ -342,7 +455,10 @@ class SearchViewModel : ViewModel() {
                 if (loadMoreCounter.get() != myLoadMoreId) return@launch
 
                 _uiState.update { current ->
-                    val merged = (current.singleProviderItems + resp.items).distinctBy { it.url }
+                    val merged = sortByRelevance(
+                        (current.singleProviderItems + resp.items).distinctBy { it.url },
+                        current.query
+                    )
                     current.copy(
                         isLoadingMore = false,
                         singleProviderItems = merged,
@@ -361,15 +477,42 @@ class SearchViewModel : ViewModel() {
         }
     }
 
-    private fun searchAllProviders(query: String, myRequestId: Long) {
+    private fun searchProvidersSubset(
+        targets: List<ProviderInfo>,
+        query: String,
+        myRequestId: Long
+    ) {
         searchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                ProviderController.searchAllProvidersRealtime(query) { group ->
-                    if (searchRequestCounter.get() != myRequestId) return@searchAllProvidersRealtime
-                    _uiState.update { current ->
-                        val updated = (current.globalGroups + group).distinctBy { it.providerKey }
-                        current.copy(globalGroups = updated)
-                    }
+                coroutineScope {
+                    targets.map { entry ->
+                        async(Dispatchers.IO) {
+                            try {
+                                val resp = ProviderController.searchProvider(entry.key, entry.apiName, query, 1)
+                                if (searchRequestCounter.get() != myRequestId) return@async
+                                if (resp.items.isNotEmpty()) {
+                                    val sortedItems = sortByRelevance(resp.items, query)
+                                    val group = ProviderSearchGroup(
+                                        providerKey = entry.key,
+                                        displayName = entry.shortDisplayName,
+                                        apiName = entry.apiName,
+                                        items = sortedItems,
+                                        hasMore = resp.hasNext
+                                    )
+                                    _uiState.update { current ->
+                                        val merged = (current.globalGroups + group)
+                                            .distinctBy { it.providerKey }
+                                            .sortedByDescending { bestGroupScore(it, query) }
+                                        current.copy(globalGroups = merged)
+                                    }
+                                }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                Log.w(TAG, "Multi-search error on ${entry.displayName}", t)
+                            }
+                        }
+                    }.awaitAll()
                 }
             } catch (ce: CancellationException) {
                 throw ce
@@ -379,7 +522,7 @@ class SearchViewModel : ViewModel() {
                         current.copy(
                             isSearching = false,
                             errorMessage = if (current.globalGroups.isEmpty()) {
-                                "No results found across installed providers for \"$query\"."
+                                "No results found across selected providers for \"$query\"."
                             } else null
                         )
                     }
