@@ -22,7 +22,7 @@
         tools:targetApi="34">
 
         <service
-            android:name="com.xtsream.app.download.XtreamDownloadService"
+            android:name="wot.kairo.app.download.XtreamDownloadService"
             android:foregroundServiceType="dataSync"
             android:exported="false" />
 
@@ -30,7 +30,9 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

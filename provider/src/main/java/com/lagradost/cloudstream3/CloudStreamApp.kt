@@ -22,7 +22,7 @@ import com.lagradost.cloudstream3.utils.DataStore.getKeys
 import com.lagradost.cloudstream3.utils.DataStore.removeKey
 import com.lagradost.cloudstream3.utils.DataStore.removeKeys
 import com.lagradost.cloudstream3.utils.DataStore.setKey
-import com.xtsream.provider.BuildConfig
+import wot.kairo.provider.BuildConfig
 import okio.Path.Companion.toOkioPath
 import java.io.File
 import java.io.FileNotFoundException

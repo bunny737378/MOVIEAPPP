@@ -52,7 +52,7 @@ var insecureApp = Requests(responseParser = jsonResponseParser).apply {
  * matching upstream CloudStream3 bytecode signatures so plugins referencing
  * `MainActivity::class.java`, `MainActivity.afterPluginsLoadedEvent`, `activityResultLauncher`,
  * `handleAppIntentUrl`, etc. link cleanly without NoClassDefFoundError/NoSuchFieldError.
- * Intentionally does NOT subclass android.app.Activity so `com.xtsream.app.MainActivity`
+ * Intentionally does NOT subclass android.app.Activity so `wot.kairo.app.MainActivity`
  * remains the sole Activity class in the APK.
  */
 open class MainActivity {

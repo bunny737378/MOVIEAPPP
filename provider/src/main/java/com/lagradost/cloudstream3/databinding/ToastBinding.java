@@ -6,7 +6,7 @@ import android.view.ViewGroup;
 import android.widget.TextView;
 import androidx.cardview.widget.CardView;
 import androidx.viewbinding.ViewBinding;
-import com.xtsream.provider.R;
+import wot.kairo.provider.R;
 
 /**
  * Compatibility shadow for CloudStream3's generated ToastBinding so plugins referencing

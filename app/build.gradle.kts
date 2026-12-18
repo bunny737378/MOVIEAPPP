@@ -9,11 +9,11 @@ plugins {
 }
 
 android {
-    namespace = "com.xtsream.app"
+    namespace = "wot.kairo.app"
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "com.xtsream.app"
+        applicationId = "wot.kairo.app"
         minSdk = 24
         targetSdk = 34
         versionCode = 2

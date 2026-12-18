@@ -1,6 +1,6 @@
 {
-  "name": "MOVIEAPPP",
-  "description": "Stream and discover movies and series.",
+  "name": "Kairo",
+  "description": "Discover, stream, and download movies and series across extensions and addons.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

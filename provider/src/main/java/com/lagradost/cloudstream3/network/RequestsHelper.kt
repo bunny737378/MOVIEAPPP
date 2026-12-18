@@ -6,7 +6,7 @@ import com.lagradost.cloudstream3.USER_AGENT
 import com.lagradost.cloudstream3.mvvm.safe
 import com.lagradost.nicehttp.Requests
 import com.lagradost.nicehttp.ignoreAllSSLErrors
-import com.xtsream.provider.R
+import wot.kairo.provider.R
 import okhttp3.Cache
 import okhttp3.ConnectionPool
 import okhttp3.Headers

@@ -1,5 +1,5 @@
 # Consumer ProGuard rules for :player module
--keep class com.xtsream.player.** { *; }
+-keep class wot.kairo.player.** { *; }
 -keep class is.xyz.mpv.** { *; }
 -keepclassmembers class is.xyz.mpv.MPVLib {
     public static void eventProperty(...);

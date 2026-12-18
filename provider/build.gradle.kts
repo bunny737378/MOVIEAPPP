@@ -9,7 +9,7 @@ plugins {
 }
 
 android {
-    namespace = "com.xtsream.provider"
+    namespace = "wot.kairo.provider"
     compileSdk = 36
 
     defaultConfig {

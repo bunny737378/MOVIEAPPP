@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "com.xtsream.player"
+    namespace = "wot.kairo.player"
     compileSdk = 36
 
     defaultConfig {
