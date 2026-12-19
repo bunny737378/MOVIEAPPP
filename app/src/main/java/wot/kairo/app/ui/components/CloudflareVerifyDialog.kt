@@ -214,7 +214,7 @@ fun CloudflareVerifyDialog() {
                 // Minimize / Restore toggle
                 IconButton(
                     onClick = { isMinimized = !isMinimized },
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = if (isMinimized) AppIcons.ChevronDown else AppIcons.ChevronUp,
@@ -238,8 +238,8 @@ fun CloudflareVerifyDialog() {
                                 offsetY = with(density) { 56.dp.toPx() }
                             }
                         },
-                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                        modifier = Modifier.height(28.dp)
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.heightIn(min = 48.dp)
                     ) {
                         Text(
                             text = if (isExpanded) "Small" else "Big",
@@ -253,7 +253,7 @@ fun CloudflareVerifyDialog() {
                 // Close
                 IconButton(
                     onClick = { ProviderController.dismissCloudflareVerification() },
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = AppIcons.Close,

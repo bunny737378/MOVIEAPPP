@@ -15,6 +15,19 @@ data class PlayerSubtitleCue(
     val text: String
 )
 
+data class PlayerChapterEntry(
+    val title: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
+data class PlayerSkipSegment(
+    val type: String,
+    val label: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 data class PlaybackSource(
     val id: String,
     val title: String,
@@ -29,7 +42,10 @@ data class PlaybackSource(
     val isLocalFile: Boolean = false,
     val mediaType: String? = null,
     val initialResumeMs: Long = 0L,
-    val autoPlay: Boolean = false
+    val autoPlay: Boolean = false,
+    val infoHash: String? = null,
+    val fileIdx: Int? = null,
+    val sources: List<String> = emptyList()
 )
 
 enum class PlayerBackendMode(val label: String) {
@@ -128,6 +144,8 @@ data class PlayerUiState(
     val subtitleCues: List<PlayerSubtitleCue> = emptyList(),
     val activeMedia3Cues: String = "",
     val activeFfmpegSubText: String = "",
+    val chapters: List<PlayerChapterEntry> = emptyList(),
+    val skipSegments: List<PlayerSkipSegment> = emptyList(),
     val errorMessage: String? = null,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0

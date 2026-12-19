@@ -35,9 +35,13 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.common.Metadata
+import androidx.media3.extractor.metadata.id3.ChapterFrame
 import wot.kairo.player.model.PlaybackSource
 import wot.kairo.player.model.PlayerBackendMode
+import wot.kairo.player.model.PlayerChapterEntry
 import wot.kairo.player.model.PlayerResizeMode
+import wot.kairo.player.model.PlayerSkipSegment
 import wot.kairo.player.model.PlayerSubtitleCue
 import wot.kairo.player.model.PlayerSubtitleSource
 import wot.kairo.player.model.PlayerTrackOption
@@ -90,8 +94,23 @@ class XtreamPlayerEngine(
     private var tickerJob: Job? = null
     private var cueParseJob: Job? = null
     private var bufferingDebounceJob: Job? = null
+    private var torrentJob: Job? = null
 
     var onProgressUpdate: ((sourceId: String, positionMs: Long, durationMs: Long) -> Unit)? = null
+
+    private val torrentManager = TorrentStreamManager(appContext) { msg ->
+        engineScope.launch {
+            if (_uiState.value.activeSource != null) {
+                _uiState.update { st ->
+                    if (!st.isPlaying || st.isBuffering || !st.isPrepared) {
+                        st.copy(bufferingMessage = msg)
+                    } else {
+                        st
+                    }
+                }
+            }
+        }
+    }
 
     private val audioManager = appContext.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
@@ -212,9 +231,23 @@ class XtreamPlayerEngine(
     private var loadedSourceId: String? = null
     private var attachedSubUrls: Set<String> = emptySet()
     private var userDisabledSubtitlesForSource: Boolean = false
+    private var autoSelectedVideoSourceId: String? = null
+    private var autoSelectedAudioSourceId: String? = null
     private var autoSelectedSubSourceId: String? = null
     private var parsedCueUrl: String? = null
     private var pendingInitialResumeMs: Long = 0L
+    private var resolvedTorrentHttpUrl: String? = null
+    private var resolvedTorrentMimeType: String? = null
+
+    // Preferred track settings synced from AppPrefsStore
+    private var prefQualityHeight: Int? = null
+    private var prefAudioLang: String? = null
+    private var prefSecondaryAudioLang: String? = null
+    private var prefSubLang: String? = null
+
+    // Online MKV seek failure recovery state
+    private var pendingMedia3MkvSeekTargetMs: Long = -1L
+    private var pendingMedia3MkvSeekStartedAtMs: Long = 0L
 
     private var loudnessEnhancer: LoudnessEnhancer? = null
     private var loudnessSessionId: Int = C.AUDIO_SESSION_ID_UNSET
@@ -239,8 +272,9 @@ class XtreamPlayerEngine(
     private val mpvObserver = object : MPVLib.EventObserver {
         override fun eventProperty(property: String) {
             if (_uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
-            if (property == "track-list") {
-                engineScope.launch { refreshFfmpegTracks() }
+            when (property) {
+                "track-list" -> engineScope.launch { refreshFfmpegTracks() }
+                "chapter-list" -> engineScope.launch { refreshFfmpegChapters() }
             }
         }
 
@@ -396,6 +430,7 @@ class XtreamPlayerEngine(
                         }
                         syncMediaSessionState()
                         refreshFfmpegTracks()
+                        refreshFfmpegChapters()
                     }
 
                     MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART -> {
@@ -535,8 +570,52 @@ class XtreamPlayerEngine(
                 applyLoudnessBoost()
             }
 
+            override fun onMetadata(metadata: Metadata) {
+                if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                val found = mutableListOf<PlayerChapterEntry>()
+                for (i in 0 until metadata.length()) {
+                    val entry = metadata.get(i)
+                    if (entry is ChapterFrame) {
+                        val subTitle = (0 until entry.subFrameCount).firstNotNullOfOrNull { idx ->
+                            entry.getSubFrame(idx)?.toString()?.takeIf { it.isNotBlank() }
+                        } ?: entry.chapterId
+                        found.add(
+                            PlayerChapterEntry(
+                                title = subTitle.ifBlank { "Chapter ${found.size + 1}" },
+                                startMs = entry.startTimeMs.toLong().coerceAtLeast(0L),
+                                endMs = entry.endTimeMs.toLong().coerceAtLeast(entry.startTimeMs.toLong())
+                            )
+                        )
+                    }
+                }
+                if (found.isNotEmpty()) {
+                    val sorted = found.sortedBy { it.startMs }.mapIndexed { idx, ch ->
+                        if (ch.endMs <= ch.startMs) {
+                            val nextStart = found.getOrNull(idx + 1)?.startMs ?: dur
+                            ch.copy(endMs = nextStart.coerceAtLeast(ch.startMs))
+                        } else ch
+                    }
+                    _uiState.update { it.copy(chapters = sorted) }
+                }
+            }
+
             override fun onPlayerError(error: PlaybackException) {
                 if (_uiState.value.backendMode != PlayerBackendMode.MEDIA3_EXO) return
+                val pendingMkvSeek = pendingMedia3MkvSeekTargetMs
+                if (!ffmpegAttemptedForSource &&
+                    pendingMkvSeek >= 0L &&
+                    isOnlineMkvSource() &&
+                    MPVLib.ensureLoaded()
+                ) {
+                    pendingMedia3MkvSeekTargetMs = -1L
+                    switchToFfmpegFallback(
+                        reason = "mkv_seek_error_${error.errorCodeName}",
+                        autoPlay = exoPlayer.playWhenReady || _uiState.value.hasUserStarted,
+                        explicitResumeMs = pendingMkvSeek
+                    )
+                    return
+                }
                 if (!ffmpegAttemptedForSource && shouldFallbackToFfmpeg(error)) {
                     switchToFfmpegFallback(
                         reason = error.errorCodeName,
@@ -566,15 +645,24 @@ class XtreamPlayerEngine(
         loadedSourceId = source.id
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
+        autoSelectedVideoSourceId = null
+        autoSelectedAudioSourceId = null
         autoSelectedSubSourceId = null
         parsedCueUrl = null
+        resolvedTorrentHttpUrl = null
+        resolvedTorrentMimeType = null
+        pendingMedia3MkvSeekTargetMs = -1L
+        pendingMedia3MkvSeekStartedAtMs = 0L
         pendingInitialResumeMs = source.initialResumeMs.coerceAtLeast(0L)
         cueParseJob?.cancel()
         bufferingDebounceJob?.cancel()
+        torrentJob?.cancel()
+        torrentManager.stop()
         mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
 
-        val unsupportedMessage = validatePlayableUrl(cleanUrl, source.typeBadge)
+        val isTorrent = isTorrentPlaybackSource(source)
+        val unsupportedMessage = if (isTorrent) null else validatePlayableUrl(cleanUrl, source.typeBadge)
         if (unsupportedMessage != null) {
             exoPlayer.stop()
             exoPlayer.clearMediaItems()
@@ -602,6 +690,8 @@ class XtreamPlayerEngine(
                     subtitleCues = emptyList(),
                     activeMedia3Cues = "",
                     activeFfmpegSubText = "",
+                    chapters = emptyList(),
+                    skipSegments = emptyList(),
                     errorMessage = unsupportedMessage
                 )
             }
@@ -613,9 +703,81 @@ class XtreamPlayerEngine(
             .filter { isLikelyValidSubtitleSource(it) }
             .distinctBy { it.url.trim() }
         attachedSubUrls = mergedSubs.map { it.url.trim() }.toSet()
-
-        val mediaItem = buildMediaItem(source.copy(externalSubtitles = mergedSubs))
+        val preparedSource = source.copy(externalSubtitles = mergedSubs)
         val autoplay = source.isLocalFile || source.autoPlay
+
+        if (isTorrent) {
+            exoPlayer.stop()
+            exoPlayer.clearMediaItems()
+            if (autoplay) requestAudioFocus()
+            _uiState.update {
+                it.copy(
+                    activeSource = preparedSource,
+                    backendMode = PlayerBackendMode.MEDIA3_EXO,
+                    isPrepared = false,
+                    isPlaying = false,
+                    isBuffering = true,
+                    bufferingMessage = "Starting torrent stream...",
+                    hasUserStarted = autoplay,
+                    hasEnded = false,
+                    currentPositionMs = pendingInitialResumeMs,
+                    durationMs = 0L,
+                    bufferedPositionMs = 0L,
+                    videoTracks = emptyList(),
+                    selectedVideoTrackId = null,
+                    audioTracks = emptyList(),
+                    selectedAudioTrackId = null,
+                    subtitleTracks = emptyList(),
+                    selectedSubtitleTrackId = null,
+                    subtitleDelayMs = 0L,
+                    subtitleCues = emptyList(),
+                    activeMedia3Cues = "",
+                    activeFfmpegSubText = "",
+                    chapters = emptyList(),
+                    skipSegments = emptyList(),
+                    errorMessage = null
+                )
+            }
+            syncMediaSessionMetadata(preparedSource)
+            syncMediaSessionState()
+
+            val targetSourceId = source.id
+            torrentJob = engineScope.launch {
+                val res = torrentManager.startStream(
+                    streamUrl = cleanUrl,
+                    infoHash = source.infoHash,
+                    fileIdx = source.fileIdx,
+                    sources = source.sources
+                )
+                if (loadedSourceId != targetSourceId) return@launch
+                res.onSuccess { session ->
+                    resolvedTorrentHttpUrl = session.localStreamUrl
+                    resolvedTorrentMimeType = session.mimeType
+                    val localSource = preparedSource.copy(
+                        streamUrl = session.localStreamUrl,
+                        mimeType = session.mimeType ?: preparedSource.mimeType
+                    )
+                    val mediaItem = buildMediaItem(localSource)
+                    exoPlayer.playWhenReady = autoplay
+                    exoPlayer.setPlaybackSpeed(_uiState.value.playbackSpeed)
+                    exoPlayer.setMediaItem(mediaItem)
+                    exoPlayer.prepare()
+                }.onFailure { err ->
+                    _uiState.update {
+                        it.copy(
+                            isBuffering = false,
+                            isPlaying = false,
+                            bufferingMessage = null,
+                            errorMessage = err.localizedMessage ?: "Failed to stream torrent. Pick another server."
+                        )
+                    }
+                }
+            }
+            refreshCueTimelineForSelectedSubtitle()
+            return
+        }
+
+        val mediaItem = buildMediaItem(preparedSource)
         if (autoplay) {
             requestAudioFocus()
         }
@@ -627,7 +789,7 @@ class XtreamPlayerEngine(
 
         _uiState.update {
             it.copy(
-                activeSource = source.copy(externalSubtitles = mergedSubs),
+                activeSource = preparedSource,
                 backendMode = PlayerBackendMode.MEDIA3_EXO,
                 isPrepared = false,
                 isPlaying = false,
@@ -648,10 +810,12 @@ class XtreamPlayerEngine(
                 subtitleCues = emptyList(),
                 activeMedia3Cues = "",
                 activeFfmpegSubText = "",
+                chapters = emptyList(),
+                skipSegments = emptyList(),
                 errorMessage = null
             )
         }
-        syncMediaSessionMetadata(source)
+        syncMediaSessionMetadata(preparedSource)
         syncMediaSessionState()
         refreshCueTimelineForSelectedSubtitle()
     }
@@ -720,6 +884,7 @@ class XtreamPlayerEngine(
                     MPVLib.setOptionString("volume-max", "200")
                     MPVLib.init()
                     MPVLib.observeProperty("track-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
+                    MPVLib.observeProperty("chapter-list", MPVLib.MpvFormat.MPV_FORMAT_NONE)
                     MPVLib.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                     MPVLib.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
                     MPVLib.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
@@ -741,12 +906,17 @@ class XtreamPlayerEngine(
         }
     }
 
-    private fun switchToFfmpegFallback(reason: String, autoPlay: Boolean) {
+    private fun switchToFfmpegFallback(
+        reason: String,
+        autoPlay: Boolean,
+        explicitResumeMs: Long? = null
+    ) {
         val source = _uiState.value.activeSource ?: return
         if (ffmpegAttemptedForSource) return
         ffmpegAttemptedForSource = true
+        pendingMedia3MkvSeekTargetMs = -1L
 
-        val resumeMs = maxOf(
+        val resumeMs = explicitResumeMs?.coerceAtLeast(0L) ?: maxOf(
             exoPlayer.currentPosition.takeIf { it > 0L } ?: _uiState.value.currentPositionMs,
             pendingInitialResumeMs
         )
@@ -857,6 +1027,7 @@ class XtreamPlayerEngine(
     }
 
     private fun resolveFfmpegPlayableUrl(rawUrl: String): String? {
+        resolvedTorrentHttpUrl?.let { return it }
         val lower = rawUrl.lowercase(Locale.ENGLISH)
         return when {
             lower.startsWith("file:") -> {
@@ -1071,18 +1242,40 @@ class XtreamPlayerEngine(
                     subtitlesEnabled = selSub != null
                 )
             }
-            val currentSid = _uiState.value.selectedSubtitleTrackId
-            if (currentSid == null &&
-                !userDisabledSubtitlesForSource &&
-                subList.isNotEmpty() &&
-                autoSelectedSubSourceId != loadedSourceId
-            ) {
-                autoSelectedSubSourceId = loadedSourceId
-                val preferred = pickDefaultSubtitleTrack(subList)
-                if (preferred != null) {
-                    selectSubtitleTrack(preferred.id)
-                }
+            applyPreferredTracksLocked(
+                videoTracks = emptyList(),
+                audioTracks = audioList,
+                subTracks = subList,
+                allowSubDisable = !userDisabledSubtitlesForSource
+            )
+        }
+    }
+
+    private fun refreshFfmpegChapters() {
+        if (!mpvInitialized || _uiState.value.backendMode != PlayerBackendMode.FFMPEG_MPV) return
+        runCatching {
+            val count = MPVLib.getPropertyInt("chapter-list/count") ?: 0
+            if (count <= 0) return
+            val totalDur = _uiState.value.durationMs
+            val raw = ArrayList<Pair<String, Long>>(count)
+            for (i in 0 until count) {
+                val title = MPVLib.getPropertyString("chapter-list/$i/title")?.trim()
+                    ?.takeIf { it.isNotBlank() } ?: "Chapter ${i + 1}"
+                val startSec = MPVLib.getPropertyDouble("chapter-list/$i/time") ?: 0.0
+                val startMs = (startSec * 1000.0).toLong().coerceAtLeast(0L)
+                raw.add(title to startMs)
             }
+            val chapters = raw.mapIndexed { idx, (title, startMs) ->
+                val endMs = raw.getOrNull(idx + 1)?.second
+                    ?: totalDur.takeIf { it > startMs }
+                    ?: (startMs + 60_000L)
+                PlayerChapterEntry(
+                    title = title,
+                    startMs = startMs,
+                    endMs = endMs.coerceAtLeast(startMs)
+                )
+            }
+            _uiState.update { it.copy(chapters = chapters) }
         }
     }
 
@@ -1314,8 +1507,10 @@ class XtreamPlayerEngine(
         loadAndPrebuffer(src)
         requestAudioFocus()
         _uiState.update { it.copy(hasUserStarted = true) }
-        exoPlayer.playWhenReady = true
-        exoPlayer.play()
+        if (!isTorrentPlaybackSource(src)) {
+            exoPlayer.playWhenReady = true
+            exoPlayer.play()
+        }
         syncMediaSessionState()
     }
 
@@ -1344,6 +1539,12 @@ class XtreamPlayerEngine(
         }
         val duration = exoPlayer.duration.takeIf { it > 0L } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, duration)
+        if (!ffmpegAttemptedForSource && isOnlineMkvSource()) {
+            pendingMedia3MkvSeekTargetMs = target
+            pendingMedia3MkvSeekStartedAtMs = System.currentTimeMillis()
+        } else {
+            pendingMedia3MkvSeekTargetMs = -1L
+        }
         exoPlayer.seekTo(target)
         _uiState.update { it.copy(currentPositionMs = target, hasEnded = false) }
         syncMediaSessionState()
@@ -1353,6 +1554,38 @@ class XtreamPlayerEngine(
         val st = _uiState.value
         val cur = if (st.backendMode == PlayerBackendMode.FFMPEG_MPV) st.currentPositionMs else exoPlayer.currentPosition
         seekTo(cur + deltaMs)
+    }
+
+    fun updateSkipSegments(segments: List<PlayerSkipSegment>) {
+        _uiState.update { it.copy(skipSegments = segments.sortedBy { s -> s.startMs }) }
+    }
+
+    fun selectChapter(chapter: PlayerChapterEntry) {
+        seekTo(chapter.startMs)
+    }
+
+    fun updatePreferences(
+        preferredQualityHeight: Int? = null,
+        preferredAudioLang: String? = null,
+        secondaryAudioLang: String? = null,
+        preferredSubLang: String? = null
+    ) {
+        prefQualityHeight = preferredQualityHeight?.takeIf { it > 0 }
+        prefAudioLang = preferredAudioLang?.trim()?.takeIf { it.isNotBlank() }
+        prefSecondaryAudioLang = secondaryAudioLang?.trim()?.takeIf { it.isNotBlank() }
+        prefSubLang = preferredSubLang?.trim()?.takeIf { it.isNotBlank() }
+        autoSelectedVideoSourceId = null
+        autoSelectedAudioSourceId = null
+        autoSelectedSubSourceId = null
+        val st = _uiState.value
+        if (st.activeSource != null && st.isPrepared) {
+            applyPreferredTracksLocked(
+                videoTracks = st.videoTracks,
+                audioTracks = st.audioTracks,
+                subTracks = st.subtitleTracks,
+                allowSubDisable = !userDisabledSubtitlesForSource
+            )
+        }
     }
 
     fun setPlaybackSpeed(speed: Float) {
@@ -1428,13 +1661,91 @@ class XtreamPlayerEngine(
     }
 
     private fun pickDefaultSubtitleTrack(tracks: List<PlayerTrackOption>): PlayerTrackOption? {
+        val pref = prefSubLang?.lowercase(Locale.ENGLISH)?.trim()
+        if (pref == "off" || pref == "none" || pref == "disabled") {
+            return null
+        }
         val supported = tracks.filter { it.isSupported }.ifEmpty { tracks }
-        return supported.firstOrNull { opt ->
-            val lang = opt.language?.lowercase(Locale.ENGLISH).orEmpty()
-            val lbl = opt.label.lowercase(Locale.ENGLISH)
-            lang == "en" || lang == "eng" || lang.startsWith("en-") || lang.startsWith("en_") ||
-                lbl.contains("english")
-        } ?: supported.firstOrNull()
+        if (!pref.isNullOrBlank()) {
+            supported.firstOrNull { matchesLanguageCode(it, pref) }?.let { return it }
+        }
+        return supported.firstOrNull { matchesLanguageCode(it, "en") } ?: supported.firstOrNull()
+    }
+
+    private fun applyPreferredTracksLocked(
+        videoTracks: List<PlayerTrackOption>,
+        audioTracks: List<PlayerTrackOption>,
+        subTracks: List<PlayerTrackOption>,
+        allowSubDisable: Boolean
+    ) {
+        val sourceId = loadedSourceId ?: return
+
+        if (videoTracks.isNotEmpty() && autoSelectedVideoSourceId != sourceId) {
+            autoSelectedVideoSourceId = sourceId
+            val targetH = prefQualityHeight
+            if (targetH != null && _uiState.value.backendMode == PlayerBackendMode.MEDIA3_EXO) {
+                val best = videoTracks.minByOrNull { opt ->
+                    val h = opt.sortRank / 10_000
+                    kotlin.math.abs(h - targetH)
+                }
+                if (best != null && best.id != _uiState.value.selectedVideoTrackId) {
+                    selectVideoTrack(best.id)
+                }
+            }
+        }
+
+        if (audioTracks.isNotEmpty() && autoSelectedAudioSourceId != sourceId) {
+            autoSelectedAudioSourceId = sourceId
+            val preferred = prefAudioLang?.let { lang ->
+                audioTracks.firstOrNull { it.isSupported && matchesLanguageCode(it, lang) }
+            } ?: prefSecondaryAudioLang?.let { lang ->
+                audioTracks.firstOrNull { it.isSupported && matchesLanguageCode(it, lang) }
+            }
+            if (preferred != null && preferred.id != _uiState.value.selectedAudioTrackId) {
+                selectAudioTrack(preferred.id)
+            }
+        }
+
+        if (allowSubDisable && subTracks.isNotEmpty() && autoSelectedSubSourceId != sourceId) {
+            autoSelectedSubSourceId = sourceId
+            val pref = prefSubLang?.lowercase(Locale.ENGLISH)?.trim()
+            if (pref == "off" || pref == "none" || pref == "disabled") {
+                if (_uiState.value.subtitlesEnabled || _uiState.value.selectedSubtitleTrackId != null) {
+                    selectSubtitleTrack(null)
+                }
+            } else {
+                val preferredSub = pickDefaultSubtitleTrack(subTracks)
+                if (preferredSub != null && preferredSub.id != _uiState.value.selectedSubtitleTrackId) {
+                    selectSubtitleTrack(preferredSub.id)
+                }
+            }
+        }
+    }
+
+    private fun matchesLanguageCode(track: PlayerTrackOption, code: String): Boolean {
+        val norm = code.lowercase(Locale.ENGLISH).trim()
+        if (norm.isBlank()) return false
+        val tLang = track.language?.lowercase(Locale.ENGLISH).orEmpty()
+        val tLabel = track.label.lowercase(Locale.ENGLISH)
+        val aliases = when (norm) {
+            "en", "eng", "english" -> setOf("en", "eng", "english")
+            "ja", "jpn", "japanese" -> setOf("ja", "jpn", "japanese", "jp")
+            "hi", "hin", "hindi" -> setOf("hi", "hin", "hindi")
+            "es", "spa", "spanish" -> setOf("es", "spa", "spanish")
+            "fr", "fra", "fre", "french" -> setOf("fr", "fra", "fre", "french")
+            "de", "deu", "ger", "german" -> setOf("de", "deu", "ger", "german")
+            "ko", "kor", "korean" -> setOf("ko", "kor", "korean")
+            "zh", "zho", "chi", "chinese" -> setOf("zh", "zho", "chi", "chinese")
+            "ar", "ara", "arabic" -> setOf("ar", "ara", "arabic")
+            "pt", "por", "portuguese" -> setOf("pt", "por", "portuguese")
+            "ru", "rus", "russian" -> setOf("ru", "rus", "russian")
+            "it", "ita", "italian" -> setOf("it", "ita", "italian")
+            else -> setOf(norm)
+        }
+        return aliases.any { a ->
+            tLang == a || tLang.startsWith("$a-") || tLang.startsWith("${a}_") ||
+                tLabel.contains(a)
+        }
     }
 
     fun selectVideoTrack(trackId: String?) {
@@ -1743,11 +2054,19 @@ class XtreamPlayerEngine(
         attachedSubUrls = emptySet()
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
+        autoSelectedVideoSourceId = null
+        autoSelectedAudioSourceId = null
         autoSelectedSubSourceId = null
         parsedCueUrl = null
+        resolvedTorrentHttpUrl = null
+        resolvedTorrentMimeType = null
+        pendingMedia3MkvSeekTargetMs = -1L
+        pendingMedia3MkvSeekStartedAtMs = 0L
         pendingInitialResumeMs = 0L
         cueParseJob?.cancel()
         bufferingDebounceJob?.cancel()
+        torrentJob?.cancel()
+        torrentManager.stop()
         mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
         exoPlayer.stop()
@@ -1769,11 +2088,19 @@ class XtreamPlayerEngine(
         attachedSubUrls = emptySet()
         ffmpegAttemptedForSource = false
         userDisabledSubtitlesForSource = false
+        autoSelectedVideoSourceId = null
+        autoSelectedAudioSourceId = null
         autoSelectedSubSourceId = null
         parsedCueUrl = null
+        resolvedTorrentHttpUrl = null
+        resolvedTorrentMimeType = null
+        pendingMedia3MkvSeekTargetMs = -1L
+        pendingMedia3MkvSeekStartedAtMs = 0L
         pendingInitialResumeMs = 0L
         cueParseJob?.cancel()
         bufferingDebounceJob?.cancel()
+        torrentJob?.cancel()
+        torrentManager.stop()
         abandonAudioFocus()
         mpvGeneration.incrementAndGet()
         stopFfmpegPlayback()
@@ -1786,11 +2113,13 @@ class XtreamPlayerEngine(
 
     fun clearPlayerCaches() {
         clear()
+        torrentManager.cleanupTempFiles()
         runCatching {
             appContext.cacheDir.listFiles()?.forEach { f ->
                 val name = f.name.lowercase()
                 if (name.contains("exo") || name.contains("mpv") || name.contains("media3") ||
-                    name.contains("player_tmp") || name.contains("player_imported_subs")
+                    name.contains("player_tmp") || name.contains("player_imported_subs") ||
+                    name.contains("torrent_tmp")
                 ) {
                     f.deleteRecursively()
                 }
@@ -1802,6 +2131,8 @@ class XtreamPlayerEngine(
         tickerJob?.cancel()
         cueParseJob?.cancel()
         bufferingDebounceJob?.cancel()
+        torrentJob?.cancel()
+        torrentManager.release()
         abandonAudioFocus()
         mpvGeneration.incrementAndGet()
         engineScope.cancel()
@@ -1930,6 +2261,7 @@ class XtreamPlayerEngine(
                     val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
                     val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
                     val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                    checkOnlineMkvSeekRecovery(exoPlayer.playbackState, pos)
                     _uiState.update {
                         if (it.currentPositionMs != pos || it.durationMs != dur || it.bufferedPositionMs != buf) {
                             it.copy(currentPositionMs = pos, durationMs = dur, bufferedPositionMs = buf)
@@ -1957,6 +2289,59 @@ class XtreamPlayerEngine(
         }
     }
 
+    private fun checkOnlineMkvSeekRecovery(playbackState: Int, currentPosMs: Long) {
+        val target = pendingMedia3MkvSeekTargetMs
+        if (target < 0L || ffmpegAttemptedForSource || !isOnlineMkvSource()) return
+
+        if (playbackState == Player.STATE_READY && kotlin.math.abs(currentPosMs - target) <= 4_500L) {
+            pendingMedia3MkvSeekTargetMs = -1L
+            return
+        }
+
+        val elapsed = System.currentTimeMillis() - pendingMedia3MkvSeekStartedAtMs
+        val shouldFallback = when {
+            playbackState == Player.STATE_READY &&
+                elapsed > 1_400L &&
+                target > 4_000L &&
+                currentPosMs < target - 8_000L &&
+                !exoPlayer.isCurrentMediaItemSeekable -> true
+            playbackState == Player.STATE_READY &&
+                elapsed > 2_200L &&
+                target > 10_000L &&
+                currentPosMs < target - 15_000L -> true
+            playbackState == Player.STATE_BUFFERING &&
+                elapsed > 5_500L &&
+                kotlin.math.abs(currentPosMs - target) > 4_500L -> true
+            else -> false
+        }
+
+        if (shouldFallback && MPVLib.ensureLoaded()) {
+            pendingMedia3MkvSeekTargetMs = -1L
+            switchToFfmpegFallback(
+                reason = "mkv_seek_recovery",
+                autoPlay = exoPlayer.playWhenReady || _uiState.value.hasUserStarted,
+                explicitResumeMs = target
+            )
+        }
+    }
+
+    private fun isOnlineMkvSource(): Boolean {
+        val src = _uiState.value.activeSource ?: return false
+        if (src.isLocalFile) return false
+        val mime = resolvedTorrentMimeType ?: src.mimeType.orEmpty()
+        val url = resolvedTorrentHttpUrl ?: src.streamUrl
+        val lower = url.substringBefore('?').substringBefore('#').lowercase(Locale.ENGLISH)
+        return mime.contains("matroska", ignoreCase = true) ||
+            mime.contains("mkv", ignoreCase = true) ||
+            lower.endsWith(".mkv")
+    }
+
+    private fun isTorrentPlaybackSource(source: PlaybackSource): Boolean {
+        return !source.infoHash.isNullOrBlank() ||
+            source.streamUrl.trim().startsWith("magnet:", ignoreCase = true) ||
+            source.typeBadge.equals("TORRENT", ignoreCase = true)
+    }
+
     private fun syncMedia3Snapshot(playbackState: Int) {
         val dur = exoPlayer.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: _uiState.value.durationMs
         if (playbackState == Player.STATE_READY && pendingInitialResumeMs > 2_000L && dur > pendingInitialResumeMs + 3_000L) {
@@ -1967,6 +2352,7 @@ class XtreamPlayerEngine(
             pendingInitialResumeMs = 0L
         }
         val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        checkOnlineMkvSeekRecovery(playbackState, pos)
         val buf = exoPlayer.bufferedPosition.coerceAtLeast(0L)
         val ready = playbackState == Player.STATE_READY || playbackState == Player.STATE_ENDED
         val ended = playbackState == Player.STATE_ENDED
@@ -2119,18 +2505,12 @@ class XtreamPlayerEngine(
             )
         }
 
-        if (!textDisabled &&
-            selectedSubId == null &&
-            !userDisabledSubtitlesForSource &&
-            subList.isNotEmpty() &&
-            autoSelectedSubSourceId != loadedSourceId
-        ) {
-            autoSelectedSubSourceId = loadedSourceId
-            val preferred = pickDefaultSubtitleTrack(subList)
-            if (preferred != null) {
-                selectSubtitleTrack(preferred.id)
-            }
-        }
+        applyPreferredTracksLocked(
+            videoTracks = distinctVideo,
+            audioTracks = audioList,
+            subTracks = subList,
+            allowSubDisable = !textDisabled && !userDisabledSubtitlesForSource
+        )
     }
 
     private fun buildMediaItem(source: PlaybackSource): MediaItem {

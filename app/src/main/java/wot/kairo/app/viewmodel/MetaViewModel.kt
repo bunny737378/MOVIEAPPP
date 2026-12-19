@@ -5,7 +5,6 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import wot.kairo.app.data.AppPrefsStore
-import wot.kairo.app.data.DeviceCapabilityHelper
 import wot.kairo.app.data.WatchlistStore
 import wot.kairo.app.download.DownloadItem
 import wot.kairo.app.download.DownloadStatus
@@ -36,7 +35,8 @@ import java.util.concurrent.atomic.AtomicLong
 data class MetaUiState(
     val isLoading: Boolean = true,
     val data: MetaUiData? = null,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val isOfflineFallback: Boolean = false
 )
 
 data class StreamSheetState(
@@ -95,8 +95,14 @@ class MetaViewModel : ViewModel() {
 
     fun load(item: MediaCardItem, force: Boolean = false, offlineFallback: MetaUiData? = null) {
         val current = _uiState.value
-        val sameTarget = loadedUrl == item.url && loadedApiKey == item.apiKey
-        if (!force && sameTarget && current.data != null && !current.isLoading && current.errorMessage == null) {
+        val sameTarget = WatchlistStore.urlsMatch(loadedUrl, item.url) && loadedApiKey == item.apiKey
+        if (!force &&
+            sameTarget &&
+            current.data != null &&
+            !current.isOfflineFallback &&
+            !current.isLoading &&
+            current.errorMessage == null
+        ) {
             return
         }
 
@@ -107,13 +113,29 @@ class MetaViewModel : ViewModel() {
 
         val myRequestId = requestCounter.incrementAndGet()
         loadJob?.cancel()
-        _uiState.value = MetaUiState(isLoading = true, data = null, errorMessage = null)
+        val preservedData = if (sameTarget && current.data != null) current.data else offlineFallback
+        val preservedIsOffline = when {
+            sameTarget && current.data != null -> current.isOfflineFallback
+            offlineFallback != null -> true
+            else -> false
+        }
+        _uiState.value = MetaUiState(
+            isLoading = true,
+            data = preservedData,
+            errorMessage = null,
+            isOfflineFallback = preservedIsOffline
+        )
 
         loadJob = viewModelScope.launch(Dispatchers.IO) {
             if (item.url.isBlank() || (item.apiKey.isBlank() && item.apiName.isBlank())) {
                 if (offlineFallback != null && requestCounter.get() == myRequestId) {
                     _uiState.update {
-                        it.copy(isLoading = false, data = offlineFallback, errorMessage = null)
+                        it.copy(
+                            isLoading = false,
+                            data = offlineFallback,
+                            errorMessage = null,
+                            isOfflineFallback = true
+                        )
                     }
                     return@launch
                 }
@@ -125,7 +147,8 @@ class MetaViewModel : ViewModel() {
                         it.copy(
                             isLoading = false,
                             data = uiData,
-                            errorMessage = null
+                            errorMessage = null,
+                            isOfflineFallback = false
                         )
                     }
                 }
@@ -134,12 +157,13 @@ class MetaViewModel : ViewModel() {
             } catch (t: Throwable) {
                 Log.e(TAG, "Failed to load metadata for ${item.url}", t)
                 if (requestCounter.get() == myRequestId) {
-                    if (offlineFallback != null) {
+                    if (preservedData != null) {
                         _uiState.update {
                             it.copy(
                                 isLoading = false,
-                                data = offlineFallback,
-                                errorMessage = null
+                                data = preservedData,
+                                errorMessage = null,
+                                isOfflineFallback = preservedIsOffline
                             )
                         }
                     } else {
@@ -149,7 +173,8 @@ class MetaViewModel : ViewModel() {
                                 errorMessage = ProviderController.formatFriendlyError(
                                     t,
                                     ProviderController.abbreviateName(item.apiName)
-                                )
+                                ),
+                                isOfflineFallback = false
                             )
                         }
                     }
@@ -554,14 +579,19 @@ class MetaViewModel : ViewModel() {
             }
         }
 
+        val isTorrent = isTorrentServer(server)
+        if (!isTorrent) {
+            // Prefer instant direct HTTP/HLS streams over P2P torrents when scores tie
+            score += 5_000_000L
+        }
+
         val preferredMaxH = AppPrefsStore.defaultQualityHeight.value
-        val deviceMaxH = DeviceCapabilityHelper.capabilities.value.recommendedMaxHeightPx
-        val targetCap = if (preferredMaxH > 0) preferredMaxH else deviceMaxH
         val serverHeight = parseResolutionHeight(server.qualityLabel)
 
         score += when {
             serverHeight <= 0 -> 15_000_000L
-            serverHeight <= targetCap -> 50_000_000L + serverHeight * 1000L
+            preferredMaxH > 0 && serverHeight <= preferredMaxH -> 50_000_000L + serverHeight * 1000L
+            preferredMaxH == 0 -> 50_000_000L + serverHeight * 1000L
             else -> serverHeight.toLong()
         }
 
@@ -583,11 +613,17 @@ class MetaViewModel : ViewModel() {
         }
     }
 
+    private fun isTorrentServer(server: StreamServerItem): Boolean {
+        val url = server.url.trim()
+        return !server.infoHash.isNullOrBlank() ||
+            url.startsWith("magnet:", ignoreCase = true) ||
+            server.typeBadge.equals("TORRENT", ignoreCase = true)
+    }
+
     private fun isDirectPlayable(server: StreamServerItem): Boolean {
         val url = server.url.trim()
-        if (url.startsWith("magnet:", ignoreCase = true)) return false
-        if (server.typeBadge.equals("TORRENT", ignoreCase = true)) return false
         if (server.typeBadge.equals("WEB", ignoreCase = true)) return false
+        if (isTorrentServer(server)) return true
         return url.startsWith("http://", ignoreCase = true) || url.startsWith("https://", ignoreCase = true)
     }
 

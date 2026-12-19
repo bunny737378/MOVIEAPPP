@@ -130,6 +130,13 @@ data class SubtitleTrackItem(
     val headers: Map<String, String> = emptyMap()
 )
 
+data class SkipSegmentInfo(
+    val type: String,
+    val label: String,
+    val startMs: Long,
+    val endMs: Long
+)
+
 data class StreamServerItem(
     val id: String,
     val name: String,
@@ -146,7 +153,10 @@ data class StreamServerItem(
     val sizeBytes: Long? = null,
     val languages: List<String> = emptyList(),
     val fullTitle: String? = null,
-    val seeders: Int? = null
+    val seeders: Int? = null,
+    val infoHash: String? = null,
+    val fileIdx: Int? = null,
+    val sources: List<String> = emptyList()
 )
 
 fun SearchResponse.toMediaCardItem(

@@ -166,7 +166,7 @@ fun DownloadsContent(
             OfflineMetaGroup(
                 groupKey = key,
                 title = first.seriesTitle?.takeIf { it.isNotBlank() } ?: first.title,
-                posterUrl = first.seriesPosterUrl ?: first.posterUrl,
+                posterUrl = first.resolvedPosterModel(),
                 headers = first.headers,
                 mediaType = first.mediaType,
                 apiKey = first.apiKey,
@@ -349,7 +349,7 @@ private fun ActiveDownloadCard(
         verticalAlignment = Alignment.CenterVertically
     ) {
         NotchedEpisodeThumbnail(
-            imageUrl = item.posterUrl,
+            imageUrl = item.resolvedPosterModel(),
             headers = item.headers,
             episodeNumber = item.episodeNumber,
             score = item.episodeScore,

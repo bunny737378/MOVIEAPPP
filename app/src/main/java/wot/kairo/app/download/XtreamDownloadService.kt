@@ -136,29 +136,33 @@ class XtreamDownloadService : Service() {
         super.onDestroy()
     }
 
+    private val queueLock = Any()
+
     private fun ensureQueueProcessing() {
-        if (queueRunnerJob?.isActive == true) return
-        queueRunnerJob = serviceScope.launch {
-            try {
-                while (true) {
-                    val next = DownloadStore.downloads.value.lastOrNull {
-                        it.status == DownloadStatus.QUEUED
-                    } ?: break
-                    runDownloadItem(next)
+        synchronized(queueLock) {
+            if (queueRunnerJob?.isActive == true) return
+            queueRunnerJob = serviceScope.launch {
+                try {
+                    while (true) {
+                        val next = DownloadStore.downloads.value.lastOrNull {
+                            it.status == DownloadStatus.QUEUED
+                        } ?: break
+                        val itemJob = serviceScope.launch {
+                            runDownloadItem(next)
+                        }
+                        DownloadManagerController.registerJob(next.id, itemJob)
+                        itemJob.join()
+                    }
+                } finally {
+                    ServiceCompat.stopForeground(this@XtreamDownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
+                    stopSelf()
                 }
-            } finally {
-                ServiceCompat.stopForeground(this@XtreamDownloadService, ServiceCompat.STOP_FOREGROUND_REMOVE)
-                stopSelf()
             }
         }
     }
 
     private suspend fun runDownloadItem(initialItem: DownloadItem) {
         val id = initialItem.id
-        val job = coroutineContext[Job]
-        if (job != null) {
-            DownloadManagerController.registerJob(id, job)
-        }
 
         val itemDir = File(initialItem.directoryPath.ifBlank {
             DownloadStore.createItemDirectory(applicationContext, id).absolutePath

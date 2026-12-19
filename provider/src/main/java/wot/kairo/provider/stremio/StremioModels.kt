@@ -181,6 +181,7 @@ data class StremioStream(
     val url: String? = null,
     val infoHash: String? = null,
     val fileIdx: Int? = null,
+    val sources: List<String> = emptyList(),
     val externalUrl: String? = null,
     val ytId: String? = null,
     val headers: Map<String, String> = emptyMap(),

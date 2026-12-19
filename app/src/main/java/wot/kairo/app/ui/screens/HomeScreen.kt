@@ -11,6 +11,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -61,7 +62,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.res.painterResource
 import coil3.compose.AsyncImage
+import wot.kairo.app.R
 import wot.kairo.app.data.WatchlistStore
 import wot.kairo.app.ui.components.AppIcons
 import wot.kairo.app.ui.components.AppToastManager
@@ -292,6 +295,26 @@ fun HomeScreen(
                             .fillMaxSize()
                             .nestedScroll(scrollConnection)
                     ) {
+                        val horizontalSections = if (state.sections.isNotEmpty()) state.sections.dropLast(1) else emptyList()
+                        val gridSection = state.sections.lastOrNull()
+                        val gridRows = remember(gridSection?.items) {
+                            gridSection?.items?.chunked(3).orEmpty()
+                        }
+
+                        val shouldLoadMoreGrid by remember {
+                            derivedStateOf {
+                                val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                                val totalCount = listState.layoutInfo.totalItemsCount
+                                totalCount > 0 && lastVisible >= totalCount - 4
+                            }
+                        }
+
+                        LaunchedEffect(shouldLoadMoreGrid, state.lastSectionHasNext, state.isLoadingMoreLastSection) {
+                            if (shouldLoadMoreGrid && state.lastSectionHasNext && !state.isLoadingMoreLastSection) {
+                                homeViewModel.loadMoreLastSection()
+                            }
+                        }
+
                         LazyColumn(
                             state = listState,
                             modifier = Modifier
@@ -335,12 +358,59 @@ fun HomeScreen(
                                 }
                             }
 
-                            itemsIndexed(state.sections, key = { idx, s -> "${idx}_${s.id}" }) { _, section ->
+                            itemsIndexed(horizontalSections, key = { idx, s -> "${idx}_${s.id}" }) { _, section ->
                                 HomeSectionRow(
                                     section = section,
                                     onMediaClick = onMediaClick,
                                     onSeeAllClick = { onSeeAllSection(section) }
                                 )
+                            }
+
+                            if (gridSection != null && gridRows.isNotEmpty()) {
+                                item(key = "grid_header_${gridSection.id}") {
+                                    HomeGridSectionHeader(
+                                        section = gridSection,
+                                        onSeeAllClick = { onSeeAllSection(gridSection) }
+                                    )
+                                }
+
+                                itemsIndexed(
+                                    items = gridRows,
+                                    key = { rIdx, row -> "grid_row_${gridSection.id}_${rIdx}_${row.firstOrNull()?.url}" }
+                                ) { _, rowItems ->
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 16.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowItems.forEach { card ->
+                                            PosterCard(
+                                                item = card,
+                                                forceVertical = true,
+                                                showTitle = true,
+                                                modifier = Modifier.weight(1f),
+                                                onClick = { bounds -> onMediaClick(card, bounds) }
+                                            )
+                                        }
+                                        repeat(3 - rowItems.size) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
+
+                                if (state.isLoadingMoreLastSection) {
+                                    item(key = "home_grid_loading_more") {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 10.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            M3InlineSpinner(size = 26.dp)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -445,6 +515,7 @@ fun HomeScreen(
                             ) {
                                 Row(
                                     modifier = Modifier
+                                        .heightIn(min = 48.dp)
                                         .testTag("home_provider_picker_button")
                                         .clickable(
                                             enabled = barsVisible,
@@ -454,6 +525,15 @@ fun HomeScreen(
                                         .padding(vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.ic_kairo_icon_1797617149671),
+                                        contentDescription = "Kairo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(26.dp)
+                                            .clip(CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(9.dp))
                                     Text(
                                         text = activeProvider?.shortDisplayName ?: "Select Provider",
                                         color = if (isScrolledPastHero || !AppColors.IsLight) AppColors.Primary else Color.White,
@@ -461,7 +541,7 @@ fun HomeScreen(
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 240.dp)
+                                        modifier = Modifier.widthIn(max = 220.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Icon(
@@ -902,6 +982,41 @@ private fun FullBleedHeroSlider(
 }
 
 @Composable
+private fun HomeGridSectionHeader(
+    section: HomeSection,
+    onSeeAllClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(enabled = section.mainPageRef != null && section.items.size >= 4) {
+                onSeeAllClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = section.title,
+            color = AppColors.TextPrimary,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (section.mainPageRef != null && section.items.size >= 4) {
+            Icon(
+                imageVector = AppIcons.ChevronRight,
+                contentDescription = "See all",
+                tint = AppColors.TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun HomeSectionRow(
     section: HomeSection,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
@@ -911,6 +1026,7 @@ private fun HomeSectionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 48.dp)
                 .clickable(enabled = section.mainPageRef != null && section.items.size >= 4) {
                     onSeeAllClick()
                 }

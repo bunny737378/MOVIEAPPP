@@ -694,6 +694,7 @@ fun ProvidersScreen(
                     val selected = selectedStremioCategory == category
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
                             .clickable { selectedStremioCategory = category }

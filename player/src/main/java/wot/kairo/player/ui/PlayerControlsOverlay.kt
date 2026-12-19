@@ -68,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
 import wot.kairo.player.model.PlayerUiState
 import kotlinx.coroutines.delay
 
@@ -101,7 +102,8 @@ internal fun PlayerInteractiveLayer(
     onCycleResizeMode: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenEpisodes: () -> Unit,
-    onOpenServers: () -> Unit
+    onOpenServers: () -> Unit,
+    onEnterPip: (() -> Unit)? = null
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     var controlsInteractionToken by remember { mutableIntStateOf(0) }
@@ -451,8 +453,66 @@ internal fun PlayerInteractiveLayer(
                     onOpenServers = {
                         controlsInteractionToken++
                         onOpenServers()
-                    }
+                    },
+                    onEnterPip = onEnterPip
                 )
+            }
+
+            // AniSkip floating skip pill (OP / ED / Recap)
+            val activeSkipSegment = remember(state.skipSegments, state.currentPositionMs) {
+                state.skipSegments.firstOrNull { seg ->
+                    state.currentPositionMs in seg.startMs until seg.endMs
+                }
+            }
+            AnimatedVisibility(
+                visible = activeSkipSegment != null && !slideSeeking && activeHud == GestureHudType.None,
+                enter = fadeIn(tween(180)) + scaleIn(initialScale = 0.92f, animationSpec = tween(180)),
+                exit = fadeOut(tween(150)) + scaleOut(targetScale = 0.92f, animationSpec = tween(150)),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .then(
+                        if (isFullscreen) {
+                            Modifier
+                                .navigationBarsPadding()
+                                .padding(end = 22.dp, bottom = 78.dp)
+                        } else {
+                            Modifier.padding(end = 12.dp, bottom = 46.dp)
+                        }
+                    )
+            ) {
+                if (activeSkipSegment != null) {
+                    glassContainer(
+                        Modifier
+                            .minimumInteractiveComponentSize()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable {
+                                controlsInteractionToken++
+                                onSeekTo(activeSkipSegment.endMs)
+                            }
+                            .testTag("player_aniskip_button"),
+                        RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Icon(
+                                imageVector = PlayerIcons.SkipNext,
+                                contentDescription = activeSkipSegment.label,
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = activeSkipSegment.label,
+                                color = Color.White,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
 
             // Thin edge progress line when portrait controls are hidden
@@ -887,7 +947,8 @@ private fun ActiveControlsHud(
     onCycleResizeMode: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenEpisodes: () -> Unit,
-    onOpenServers: () -> Unit
+    onOpenServers: () -> Unit,
+    onEnterPip: (() -> Unit)? = null
 ) {
     val duration = state.durationMs.coerceAtLeast(0L)
     var scrubbing by remember { mutableStateOf(false) }
@@ -1002,6 +1063,22 @@ private fun ActiveControlsHud(
                         }
                     }
 
+                    if (onEnterPip != null) {
+                        IconButton(
+                            onClick = onEnterPip,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_pip_button")
+                        ) {
+                            Icon(
+                                imageVector = PlayerIcons.PictureInPicture,
+                                contentDescription = "Picture-in-Picture",
+                                tint = Color.White,
+                                modifier = Modifier.size((topIconSize.value * 0.88f).dp)
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = onToggleLock,
                         modifier = Modifier
@@ -1027,6 +1104,22 @@ private fun ActiveControlsHud(
                             .weight(1f)
                             .padding(horizontal = 4.dp)
                     )
+
+                    if (onEnterPip != null) {
+                        IconButton(
+                            onClick = onEnterPip,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("player_pip_button")
+                        ) {
+                            Icon(
+                                imageVector = PlayerIcons.PictureInPicture,
+                                contentDescription = "Picture-in-Picture",
+                                tint = Color.White,
+                                modifier = Modifier.size((topIconSize.value * 0.88f).dp)
+                            )
+                        }
+                    }
 
                     IconButton(
                         onClick = onOpenSettings,
@@ -1153,6 +1246,8 @@ private fun ActiveControlsHud(
                         positionMs = displayPos,
                         bufferedMs = state.bufferedPositionMs,
                         durationMs = duration,
+                        skipSegments = state.skipSegments,
+                        chapters = state.chapters,
                         onSeek = { targetMs -> onSeekTo(targetMs) },
                         onScrubbingChange = { active ->
                             scrubbing = active
@@ -1285,6 +1380,8 @@ private fun ActiveControlsHud(
                     bufferedMs = state.bufferedPositionMs,
                     durationMs = duration,
                     flushBottom = true,
+                    skipSegments = state.skipSegments,
+                    chapters = state.chapters,
                     onSeek = { targetMs -> onSeekTo(targetMs) },
                     onScrubbingChange = { active ->
                         scrubbing = active

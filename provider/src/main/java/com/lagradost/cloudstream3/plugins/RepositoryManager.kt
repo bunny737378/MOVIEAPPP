@@ -195,7 +195,8 @@ object RepositoryManager {
         context: Context,
         pluginUrl: String,
         file: File,
-        expectedFileHash: String?
+        expectedFileHash: String?,
+        onProgress: ((Float) -> Unit)? = null
     ): File? {
         return safeAsync {
             val parentDir = file.parentFile ?: return@safeAsync null
@@ -204,11 +205,28 @@ object RepositoryManager {
             // Prevent corrupting the plugin file if the operation fails
             val tempFile = File.createTempFile(file.name, ".tmp", context.cacheDir)
 
+            onProgress?.invoke(0f)
             val body = app.get(convertRawGitUrl(pluginUrl)).okhttpResponse.body
+            val totalLength = body.contentLength()
 
-            body.byteStream().use { body ->
-                tempFile.outputStream().use { fileSteam ->
-                    body.copyTo(fileSteam)
+            body.byteStream().use { input ->
+                tempFile.outputStream().use { output ->
+                    val buffer = ByteArray(16 * 1024)
+                    var copied = 0L
+                    var lastReported = -1f
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read == -1) break
+                        output.write(buffer, 0, read)
+                        copied += read
+                        if (onProgress != null && totalLength > 0L) {
+                            val frac = (copied.toFloat() / totalLength.toFloat()).coerceIn(0f, 0.98f)
+                            if (frac - lastReported >= 0.02f || frac >= 0.98f) {
+                                lastReported = frac
+                                onProgress.invoke(frac)
+                            }
+                        }
+                    }
                 }
             }
 
@@ -236,6 +254,7 @@ object RepositoryManager {
                 )
             }
 
+            onProgress?.invoke(1f)
             file
         }
     }

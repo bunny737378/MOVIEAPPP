@@ -95,6 +95,7 @@ import wot.kairo.app.data.AppThemeStore
 import wot.kairo.app.data.BlurSettingsStore
 import wot.kairo.app.data.DeviceCapabilityHelper
 import wot.kairo.app.data.PipPlaybackCoordinator
+import wot.kairo.app.data.ProfileStore
 import wot.kairo.app.data.SubtitlePrefsStore
 import wot.kairo.app.data.WatchProgressStore
 import wot.kairo.app.data.WatchlistStore
@@ -112,6 +113,7 @@ import wot.kairo.app.ui.components.rememberGlassBlurState
 import wot.kairo.app.ui.screens.BlurSettingsScreen
 import wot.kairo.app.ui.screens.DownloadsScreen
 import wot.kairo.app.ui.screens.HomeScreen
+import wot.kairo.app.ui.screens.MeScreen
 import wot.kairo.app.ui.screens.OfflineMetaGroup
 import wot.kairo.app.ui.screens.OfflineMetaScreen
 import wot.kairo.app.ui.screens.ProvidersScreen
@@ -133,6 +135,7 @@ import wot.kairo.player.ui.XtreamVideoPlayer
 import wot.kairo.provider.controller.ProviderController
 import wot.kairo.provider.data.MediaCardItem
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -151,6 +154,7 @@ private sealed class AppOverlay(val id: Long = System.nanoTime()) {
         val initialDownloadItem: DownloadItem? = null
     ) : AppOverlay()
     class OfflineMeta(val group: OfflineMetaGroup) : AppOverlay()
+    class Settings : AppOverlay()
     class BlurSettings : AppOverlay()
     class Downloads : AppOverlay()
 }
@@ -245,6 +249,7 @@ class MainActivity : AppCompatActivity() {
 
         ProviderController.attachActivity(this)
         runCatching { AppPrefsStore.init(applicationContext) }
+        runCatching { ProfileStore.init(applicationContext) }
         runCatching { WatchProgressStore.init(applicationContext) }
         runCatching { WatchlistStore.init(applicationContext) }
         runCatching { BlurSettingsStore.init(applicationContext) }
@@ -258,10 +263,9 @@ class MainActivity : AppCompatActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 combine(
                     PipPlaybackCoordinator.isAnyVideoPlaying,
-                    PipPlaybackCoordinator.activeAspectRatio,
-                    AppPrefsStore.pipEnabled
-                ) { isPlaying, aspectRatio, pipEnabled ->
-                    (isPlaying && pipEnabled) to aspectRatio
+                    PipPlaybackCoordinator.activeAspectRatio
+                ) { isPlaying, aspectRatio ->
+                    isPlaying to aspectRatio
                 }.collect { (canAutoEnter, aspectRatio) ->
                     syncPictureInPictureParams(canAutoEnter, aspectRatio)
                 }
@@ -319,6 +323,7 @@ class MainActivity : AppCompatActivity() {
                         MovieAppRoot(
                             localVideoSource = localSource,
                             isInPipModeFlow = isInPipModeFlow,
+                            onEnterPip = { requestEnterPip() },
                             onPlayOfflineDownload = { dl -> externalVideoSource.value = dl.toPlaybackSource() },
                             onCloseLocalVideo = { externalVideoSource.value = null }
                         )
@@ -356,14 +361,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
-            supportsPictureInPicture() &&
-            !isInPictureInPictureMode &&
-            AppPrefsStore.pipEnabled.value &&
-            PipPlaybackCoordinator.isAnyVideoPlaying.value
-        ) {
+    private fun requestEnterPip() {
+        if (!supportsPictureInPicture() || isInPictureInPictureMode) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             runCatching {
                 enterPictureInPictureMode(
                     buildPipParams(
@@ -372,6 +372,17 @@ class MainActivity : AppCompatActivity() {
                     )
                 )
             }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (Build.VERSION.SDK_INT in Build.VERSION_CODES.O until Build.VERSION_CODES.S &&
+            supportsPictureInPicture() &&
+            !isInPictureInPictureMode &&
+            PipPlaybackCoordinator.isAnyVideoPlaying.value
+        ) {
+            requestEnterPip()
         }
     }
 
@@ -419,6 +430,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        runCatching { WatchProgressStore.flushToDisk() }
+        lifecycleScope.launch(Dispatchers.IO) {
+            runCatching { ProviderController.autoClearTempCaches(applicationContext) }
+        }
     }
 
     override fun onDestroy() {
@@ -517,6 +536,7 @@ private fun KairoWarmUpSplash(statusText: String) {
 private fun MovieAppRoot(
     localVideoSource: PlaybackSource?,
     isInPipModeFlow: StateFlow<Boolean>,
+    onEnterPip: () -> Unit,
     onPlayOfflineDownload: (DownloadItem) -> Unit,
     onCloseLocalVideo: () -> Unit
 ) {
@@ -573,6 +593,10 @@ private fun MovieAppRoot(
 
     fun openBlurSettings() {
         overlayStack.add(AppOverlay.BlurSettings())
+    }
+
+    fun openSettingsOverlay() {
+        overlayStack.add(AppOverlay.Settings())
     }
 
     fun openDownloads() {
@@ -745,9 +769,11 @@ private fun MovieAppRoot(
 
                             MainTab.Providers -> ProvidersScreen(onBack = null)
 
-                            MainTab.Settings -> SettingsScreen(
-                                isTabActiveTop = localVideoSource == null && overlayStack.isEmpty(),
-                                onOpenBlurSettings = ::openBlurSettings
+                            MainTab.Me -> MeScreen(
+                                onOpenSettings = ::openSettingsOverlay,
+                                onOpenRecent = { recent ->
+                                    openMeta(recent.cardItem, null)
+                                }
                             )
                         }
                     }
@@ -795,9 +821,14 @@ private fun MovieAppRoot(
                     onFinishClose = { popOverlayById(overlay.id) },
                     onMediaClick = ::openMeta,
                     onOpenDownloads = ::openDownloads,
+                    onOpenBlurSettings = ::openBlurSettings,
+                    onEnterPip = onEnterPip,
                     onPlayOfflineDownload = onPlayOfflineDownload,
                     onPlayOfflineInMeta = ::openOfflineInMeta,
-                    onOpenOfflineMeta = ::openOfflineMeta
+                    onOpenOfflineMeta = ::openOfflineMeta,
+                    onOpenOnlineMetaFromOffline = { card, grp ->
+                        overlayStack.add(AppOverlay.Meta(item = card, offlineGroup = grp))
+                    }
                 )
             }
         }
@@ -806,6 +837,7 @@ private fun MovieAppRoot(
         if (localVideoSource != null) {
             LocalVideoPlayerOverlay(
                 source = localVideoSource,
+                onEnterPip = onEnterPip,
                 onClose = onCloseLocalVideo
             )
         }
@@ -822,12 +854,17 @@ private fun MovieAppRoot(
 @Composable
 private fun LocalVideoPlayerOverlay(
     source: PlaybackSource,
+    onEnterPip: () -> Unit,
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
     val subtitleStyle by SubtitlePrefsStore.subtitleStyle.collectAsState()
+    val defaultQualityHeight by AppPrefsStore.defaultQualityHeight.collectAsState()
+    val preferredAudioLang by AppPrefsStore.preferredAudioLanguage.collectAsState()
+    val preferredSecondaryAudioLang by AppPrefsStore.preferredSecondaryAudioLanguage.collectAsState()
+    val preferredSubtitleLang by AppPrefsStore.preferredSubtitleLanguage.collectAsState()
     val playerGlassState = rememberGlassBlurState()
 
     val playerEngine = remember {
@@ -837,6 +874,21 @@ private fun LocalVideoPlayerOverlay(
     var showPortraitMenu by remember(source.id) { mutableStateOf(false) }
 
     val isInPictureInPicture = LocalIsInPictureInPicture.current
+
+    LaunchedEffect(
+        playerEngine,
+        defaultQualityHeight,
+        preferredAudioLang,
+        preferredSecondaryAudioLang,
+        preferredSubtitleLang
+    ) {
+        playerEngine.updatePreferences(
+            preferredQualityHeight = defaultQualityHeight,
+            preferredAudioLang = preferredAudioLang,
+            secondaryAudioLang = preferredSecondaryAudioLang,
+            preferredSubLang = preferredSubtitleLang
+        )
+    }
 
     LaunchedEffect(source.id) {
         playerEngine.loadAndPrebuffer(source)
@@ -924,7 +976,8 @@ private fun LocalVideoPlayerOverlay(
                 },
                 onOpenPortraitMenu = { showPortraitMenu = true },
                 onSelectEpisode = {},
-                onSelectServer = {}
+                onSelectServer = {},
+                onEnterPip = onEnterPip
             )
         }
     }
@@ -987,6 +1040,8 @@ private fun LocalVideoPlayerOverlay(
                             onSelectSubtitleTrack = { playerEngine.selectSubtitleTrack(it) },
                             onShiftSubtitleDelay = { playerEngine.shiftSubtitleDelay(it) },
                             onSetSubtitleDelay = { playerEngine.setSubtitleDelayMs(it) },
+                            onImportSubtitle = { uri -> playerEngine.importExternalSubtitle(uri) },
+                            onSelectChapter = { ch -> playerEngine.selectChapter(ch) },
                             onSelectSpeed = { playerEngine.setPlaybackSpeed(it) },
                             onCycleResizeMode = { playerEngine.cycleResizeMode() },
                             onDismiss = { showPortraitMenu = false },
@@ -1023,9 +1078,12 @@ private fun OverlayAnimatedLayer(
     onFinishClose: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenBlurSettings: () -> Unit,
+    onEnterPip: () -> Unit,
     onPlayOfflineDownload: (DownloadItem) -> Unit,
     onPlayOfflineInMeta: (DownloadItem, OfflineMetaGroup) -> Unit,
-    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit,
+    onOpenOnlineMetaFromOffline: (MediaCardItem, OfflineMetaGroup) -> Unit
 ) {
     val density = LocalDensity.current
     val animProgress = remember(overlay.id) { Animatable(0f) }
@@ -1150,9 +1208,12 @@ private fun OverlayAnimatedLayer(
             onBack = { if (!isClosing) onStartClose() },
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads,
+            onOpenBlurSettings = onOpenBlurSettings,
+            onEnterPip = onEnterPip,
             onPlayOfflineDownload = onPlayOfflineDownload,
             onPlayOfflineInMeta = onPlayOfflineInMeta,
-            onOpenOfflineMeta = onOpenOfflineMeta
+            onOpenOfflineMeta = onOpenOfflineMeta,
+            onOpenOnlineMetaFromOffline = onOpenOnlineMetaFromOffline
         )
     }
 }
@@ -1164,9 +1225,12 @@ private fun RenderOverlayScreen(
     onBack: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit,
+    onOpenBlurSettings: () -> Unit,
+    onEnterPip: () -> Unit,
     onPlayOfflineDownload: (DownloadItem) -> Unit,
     onPlayOfflineInMeta: (DownloadItem, OfflineMetaGroup) -> Unit,
-    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit
+    onOpenOfflineMeta: (OfflineMetaGroup) -> Unit,
+    onOpenOnlineMetaFromOffline: (MediaCardItem, OfflineMetaGroup) -> Unit
 ) {
     when (overlay) {
         is AppOverlay.SeeAll -> SeeAllScreen(
@@ -1179,6 +1243,7 @@ private fun RenderOverlayScreen(
             isTopOverlay = isTop,
             offlineGroup = overlay.offlineGroup,
             initialDownloadItem = overlay.initialDownloadItem,
+            onEnterPip = onEnterPip,
             onBack = onBack,
             onMediaClick = onMediaClick,
             onOpenDownloads = onOpenDownloads
@@ -1187,7 +1252,12 @@ private fun RenderOverlayScreen(
             group = overlay.group,
             onBack = onBack,
             onPlayDownload = onPlayOfflineInMeta,
-            onOpenOnlineMeta = { onlineItem -> onMediaClick(onlineItem, null) }
+            onOpenOnlineMeta = onOpenOnlineMetaFromOffline
+        )
+        is AppOverlay.Settings -> SettingsScreen(
+            onBack = onBack,
+            isTabActiveTop = isTop,
+            onOpenBlurSettings = onOpenBlurSettings
         )
         is AppOverlay.BlurSettings -> BlurSettingsScreen(
             onBack = onBack

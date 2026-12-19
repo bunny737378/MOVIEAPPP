@@ -230,7 +230,7 @@ internal fun ExpressiveSettingsRow(
                 text = subtitle,
                 color = AppColors.TextMuted,
                 fontSize = 12.5.sp,
-                maxLines = 2,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
         }

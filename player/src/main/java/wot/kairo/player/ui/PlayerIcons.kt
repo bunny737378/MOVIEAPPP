@@ -356,4 +356,27 @@ internal object PlayerIcons {
         24f,
         "M9,16.17L4.83,12L3.41,13.41L9,19L21,7L19.59,5.59L9,16.17Z"
     )
+
+    val PictureInPicture: ImageVector = outlined(
+        "snora_pip",
+        "M3.5,5.5H20.5V18.5H3.5V5.5Z",
+        "M12.5,11.5H18.5V16H12.5V11.5Z",
+        width = 1.8f
+    )
+
+    val Chapters: ImageVector = outlined(
+        "snora_chapters_outline",
+        "M4,6.5H20",
+        "M4,12H14",
+        "M4,17.5H11",
+        "M16,12L20,14.8L16,17.5",
+        width = 1.8f
+    )
+
+    val SkipNext: ImageVector = filled(
+        "snora_skip_forward",
+        24f,
+        "M4,18L12.5,12L4,6V18Z",
+        "M13,18L21.5,12L13,6V18Z"
+    )
 }

@@ -21,6 +21,7 @@ import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -477,6 +478,7 @@ internal fun DownloadPickerPanelBody(
             ) {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .height(32.dp)
                         .clip(RoundedCornerShape(50))
                         .background(if (activeFilterCount > 0) AppColors.Primary.copy(alpha = 0.22f) else AppColors.SurfaceCard)
@@ -708,6 +710,7 @@ internal fun DownloadPickerPanelBody(
                             )
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(50))
                                     .background(AppColors.Primary)
                                     .clickable { inspectNonce++ }
@@ -865,6 +868,7 @@ internal fun DownloadPickerPanelBody(
                                 )
                                 Row(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(50))
                                         .background(AppColors.SurfaceCard.copy(alpha = 0.90f))
                                         .clickable(enabled = !isRefetchingSubs) { refetchSubtitles() }
@@ -925,7 +929,9 @@ internal fun DownloadPickerPanelBody(
                                                     checkedColor = AppColors.Accent,
                                                     uncheckedColor = AppColors.TextMuted
                                                 ),
-                                                modifier = Modifier.size(32.dp)
+                                                modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
+                                                    .size(32.dp)
                                             )
                                             Spacer(modifier = Modifier.width(6.dp))
                                             Column(modifier = Modifier.weight(1f)) {
@@ -947,6 +953,7 @@ internal fun DownloadPickerPanelBody(
                                             }
                                             Box(
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .clip(RoundedCornerShape(50))
                                                     .background(AppColors.SurfaceElevated)
                                                     .clickable { openSubtitlePreview(sub) }
@@ -990,6 +997,7 @@ internal fun DownloadPickerPanelBody(
                                         )
                                         Box(
                                             modifier = Modifier
+                                                .minimumInteractiveComponentSize()
                                                 .clip(RoundedCornerShape(50))
                                                 .clickable { previewSubTitle = null }
                                                 .padding(horizontal = 6.dp, vertical = 2.dp)

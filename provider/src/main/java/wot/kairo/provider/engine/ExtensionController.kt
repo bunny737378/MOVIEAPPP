@@ -1279,10 +1279,62 @@ object ExtensionController {
         runCatching {
             appCtx.cacheDir.listFiles()?.forEach { f ->
                 val name = f.name.lowercase()
-                if (name.contains("exo") || name.contains("mpv") || name.contains("media3") || name.contains("player_tmp")) {
+                if (name.contains("exo") || name.contains("mpv") || name.contains("media3") ||
+                    name.contains("player_tmp") || name.contains("torrent_tmp")
+                ) {
                     f.deleteRecursively()
                 }
             }
         }
+    }
+
+    /**
+     * Evicts stale temporary HTTP/image/player caches automatically without touching persistent
+     * extension icons (`filesDir/plugin_icons`) or downloaded posters (`filesDir/downloaded_posters`).
+     */
+    fun autoClearTempCaches(context: Context, maxAgeMs: Long = 1000L * 60L * 60L * 6L): Long {
+        val appCtx = context.applicationContext
+        val now = System.currentTimeMillis()
+        val cutoff = now - maxAgeMs.coerceAtLeast(0L)
+        var freedBytes = 0L
+
+        clearPlayerTempCaches(appCtx)
+
+        val tempCacheDirs = listOf(
+            File(appCtx.cacheDir, "http_cache"),
+            File(appCtx.cacheDir, "image_cache"),
+            File(appCtx.cacheDir, "coil3_disk_cache")
+        )
+        tempCacheDirs.forEach { dir ->
+            if (!dir.exists()) return@forEach
+            runCatching {
+                dir.listFiles()?.forEach { child ->
+                    if (child.name == "journal") return@forEach
+                    if (maxAgeMs <= 0L || child.lastModified() < cutoff) {
+                        val size = if (child.isDirectory) {
+                            child.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+                        } else {
+                            child.length()
+                        }
+                        if (child.deleteRecursively()) {
+                            freedBytes += size
+                        }
+                    }
+                }
+            }
+        }
+
+        // Sweep stray `.tmp` artifacts inside cacheDir root while leaving persistent stores intact
+        runCatching {
+            appCtx.cacheDir.listFiles()?.forEach { f ->
+                if (f.name == "plugin_icons" || f.name == "downloaded_posters") return@forEach
+                if (f.isFile && f.name.endsWith(".tmp", ignoreCase = true) && (maxAgeMs <= 0L || f.lastModified() < cutoff)) {
+                    val sz = f.length()
+                    if (f.delete()) freedBytes += sz
+                }
+            }
+        }
+
+        return freedBytes
     }
 }

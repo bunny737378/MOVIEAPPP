@@ -21,6 +21,14 @@ object StremioRepository {
     const val BUILT_IN_CINEMETA_URL = "https://v3-cinemeta.strem.io/manifest.json"
     private const val BUILT_IN_CINEMETA_BASE = "https://v3-cinemeta.strem.io"
 
+    const val BUILT_IN_TORRENTIO_ID = "com.stremio.torrentio.addon"
+    const val BUILT_IN_TORRENTIO_URL = "https://torrentio.strem.fun/manifest.json"
+    private const val BUILT_IN_TORRENTIO_BASE = "https://torrentio.strem.fun"
+
+    const val BUILT_IN_OPENSUBTITLES_ID = "org.stremio.opensubtitlesv3"
+    const val BUILT_IN_OPENSUBTITLES_URL = "https://opensubtitles-v3.strem.io/manifest.json"
+    private const val BUILT_IN_OPENSUBTITLES_BASE = "https://opensubtitles-v3.strem.io"
+
     private var prefs: SharedPreferences? = null
 
     private val _addons = MutableStateFlow<List<StremioAddonRecord>>(emptyList())
@@ -28,8 +36,23 @@ object StremioRepository {
 
     fun isBuiltInAddon(record: StremioAddonRecord): Boolean =
         record.isBuiltIn ||
-            record.manifest.id.equals(BUILT_IN_CINEMETA_ID, ignoreCase = true) ||
-            isBuiltInCinemetaUrl(record.manifestUrl)
+            isBuiltInId(record.manifest.id) ||
+            isBuiltInUrl(record.manifestUrl)
+
+    private fun isBuiltInId(id: String): Boolean =
+        id.equals(BUILT_IN_CINEMETA_ID, ignoreCase = true) ||
+            id.equals(BUILT_IN_TORRENTIO_ID, ignoreCase = true) ||
+            id.equals(BUILT_IN_OPENSUBTITLES_ID, ignoreCase = true)
+
+    private fun isBuiltInUrl(manifestUrl: String): Boolean {
+        val norm = manifestUrl.trim().lowercase().substringBefore('?')
+        return norm == BUILT_IN_CINEMETA_URL.lowercase() ||
+            norm == "$BUILT_IN_CINEMETA_BASE/manifest.json" ||
+            norm == BUILT_IN_TORRENTIO_URL.lowercase() ||
+            norm == "$BUILT_IN_TORRENTIO_BASE/manifest.json" ||
+            norm == BUILT_IN_OPENSUBTITLES_URL.lowercase() ||
+            norm == "$BUILT_IN_OPENSUBTITLES_BASE/manifest.json"
+    }
 
     fun isBuiltInCinemetaUrl(manifestUrl: String): Boolean {
         val norm = manifestUrl.trim().lowercase().substringBefore('?')
@@ -41,27 +64,39 @@ object StremioRepository {
         if (prefs != null) return
         prefs = context.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         val diskList = loadFromDisk().map { rec ->
-            if (rec.manifest.id.equals(BUILT_IN_CINEMETA_ID, ignoreCase = true) || isBuiltInCinemetaUrl(rec.manifestUrl)) {
+            if (isBuiltInId(rec.manifest.id) || isBuiltInUrl(rec.manifestUrl)) {
                 rec.copy(isBuiltIn = true)
             } else rec
+        }.toMutableList()
+
+        val builtInSeeds = listOf(
+            createBuiltInCinemetaRecord(),
+            createBuiltInTorrentioRecord(),
+            createBuiltInOpenSubtitlesRecord()
+        )
+        var modified = false
+        builtInSeeds.forEach { seed ->
+            if (diskList.none { it.manifest.id.equals(seed.manifest.id, ignoreCase = true) || isBuiltInUrl(it.manifestUrl) && it.manifestUrl.equals(seed.manifestUrl, ignoreCase = true) }) {
+                diskList.add(seed)
+                modified = true
+            }
         }
-        val ensured = if (diskList.any { isBuiltInAddon(it) }) {
-            diskList
-        } else {
-            val seeded = listOf(createBuiltInCinemetaRecord()) + diskList
-            saveToDisk(seeded)
-            seeded
+        val ordered = diskList.sortedWith(compareByDescending<StremioAddonRecord> { it.isBuiltIn }.thenBy { it.addedAt })
+        if (modified) {
+            saveToDisk(ordered)
         }
-        _addons.value = ensured
+        _addons.value = ordered
     }
 
     suspend fun addAddon(context: Context, rawUrl: String): Result<StremioAddonRecord> = withContext(Dispatchers.IO) {
         init(context)
         val fetched = StremioClient.fetchManifest(rawUrl)
         val rawRecord = fetched.getOrElse { return@withContext Result.failure(it) }
-        val builtInFlag = rawRecord.manifest.id.equals(BUILT_IN_CINEMETA_ID, ignoreCase = true) ||
-            isBuiltInCinemetaUrl(rawRecord.manifestUrl)
-        val existingBuiltInState = _addons.value.firstOrNull { isBuiltInAddon(it) }?.enabled ?: true
+        val builtInFlag = isBuiltInId(rawRecord.manifest.id) ||
+            isBuiltInUrl(rawRecord.manifestUrl)
+        val existingBuiltInState = _addons.value.firstOrNull {
+            it.manifest.id.equals(rawRecord.manifest.id, ignoreCase = true)
+        }?.enabled ?: true
         val record = rawRecord.copy(
             isBuiltIn = builtInFlag,
             enabled = if (builtInFlag) existingBuiltInState else true
@@ -99,7 +134,7 @@ object StremioRepository {
         init(context)
         val target = _addons.value.firstOrNull { it.manifestUrl == manifestUrl }
         if (target != null && isBuiltInAddon(target)) return
-        if (isBuiltInCinemetaUrl(manifestUrl)) return
+        if (isBuiltInUrl(manifestUrl)) return
         val updated = _addons.value.filterNot { it.manifestUrl == manifestUrl && !isBuiltInAddon(it) }
         _addons.value = updated
         saveToDisk(updated)
@@ -176,6 +211,60 @@ object StremioRepository {
             manifest = manifest,
             enabled = true,
             addedAt = 0L,
+            isBuiltIn = true
+        )
+    }
+
+    private fun createBuiltInTorrentioRecord(): StremioAddonRecord {
+        val manifest = StremioManifest(
+            id = BUILT_IN_TORRENTIO_ID,
+            name = "Torrentio",
+            version = "0.0.15",
+            description = "Provides torrent streams from public trackers",
+            logo = "https://torrentio.strem.fun/images/logo_v1.png",
+            background = null,
+            types = listOf("movie", "series", "anime"),
+            idPrefixes = listOf("tt", "kitsu"),
+            resources = listOf(
+                StremioResourceSpec(name = "stream", types = listOf("movie", "series", "anime"), idPrefixes = listOf("tt", "kitsu"))
+            ),
+            catalogs = emptyList(),
+            configurable = true,
+            configurationRequired = false
+        )
+        return StremioAddonRecord(
+            manifestUrl = BUILT_IN_TORRENTIO_URL,
+            baseUrl = BUILT_IN_TORRENTIO_BASE,
+            manifest = manifest,
+            enabled = true,
+            addedAt = 1L,
+            isBuiltIn = true
+        )
+    }
+
+    private fun createBuiltInOpenSubtitlesRecord(): StremioAddonRecord {
+        val manifest = StremioManifest(
+            id = BUILT_IN_OPENSUBTITLES_ID,
+            name = "OpenSubtitles v3",
+            version = "1.0.0",
+            description = "Multi-language subtitles from OpenSubtitles",
+            logo = "https://opensubtitles-v3.strem.io/logo.png",
+            background = null,
+            types = listOf("movie", "series", "anime"),
+            idPrefixes = listOf("tt"),
+            resources = listOf(
+                StremioResourceSpec(name = "subtitles", types = listOf("movie", "series", "anime"), idPrefixes = listOf("tt"))
+            ),
+            catalogs = emptyList(),
+            configurable = false,
+            configurationRequired = false
+        )
+        return StremioAddonRecord(
+            manifestUrl = BUILT_IN_OPENSUBTITLES_URL,
+            baseUrl = BUILT_IN_OPENSUBTITLES_BASE,
+            manifest = manifest,
+            enabled = true,
+            addedAt = 2L,
             isBuiltIn = true
         )
     }

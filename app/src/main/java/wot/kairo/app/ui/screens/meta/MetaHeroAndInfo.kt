@@ -9,7 +9,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -296,18 +301,36 @@ internal fun MetaTitleAndActions(
             .fillMaxWidth()
             .padding(vertical = 10.dp)
     ) {
-        Text(
-            text = meta.title,
-            color = AppColors.Primary,
-            fontSize = 22.sp,
-            fontWeight = FontWeight.ExtraBold,
-            lineHeight = 28.sp,
-            maxLines = 3,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier
-                .padding(horizontal = 16.dp)
-                .testTag("meta_title_text")
-        )
+        val clearLogoUrl = meta.logoUrl?.trim()?.takeIf { it.isNotBlank() }
+        var logoFailed by remember(clearLogoUrl) { mutableStateOf(false) }
+
+        if (clearLogoUrl != null && !logoFailed) {
+            AsyncImage(
+                model = buildCoilRequest(LocalContext.current, clearLogoUrl, meta.posterHeaders),
+                contentDescription = meta.title,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                onError = { logoFailed = true },
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .widthIn(max = 260.dp)
+                    .heightIn(min = 38.dp, max = 72.dp)
+                    .testTag("meta_title_logo")
+            )
+        } else {
+            Text(
+                text = meta.title,
+                color = AppColors.Primary,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.ExtraBold,
+                lineHeight = 28.sp,
+                maxLines = 3,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .padding(horizontal = 16.dp)
+                    .testTag("meta_title_text")
+            )
+        }
 
         Spacer(modifier = Modifier.height(10.dp))
 
@@ -561,6 +584,7 @@ internal fun MetaCurvedActionButton(
 
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .heightIn(min = 34.dp)
             .clip(RoundedCornerShape(50))
             .background(bgColor)

@@ -121,6 +121,33 @@ fun buildDefaultClient(context: Context, ignoreSSL: Boolean = false): OkHttpClie
         .connectionPool(ConnectionPool(16, 2, TimeUnit.MINUTES))
         .addInterceptor(BrotliInterceptor)
         .addInterceptor(ExtensionCloudflareInterceptor())
+        .addNetworkInterceptor { chain ->
+            val req = chain.request()
+            val response = chain.proceed(req)
+            val path = req.url.encodedPath.lowercase()
+            val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+            val isStreamOrMedia = path.endsWith(".m3u8") ||
+                path.endsWith(".ts") ||
+                path.endsWith(".mpd") ||
+                path.endsWith(".m4s") ||
+                path.endsWith(".mp4") ||
+                path.endsWith(".mkv") ||
+                path.endsWith(".webm") ||
+                path.endsWith(".cs3") ||
+                contentType.startsWith("video/") ||
+                contentType.startsWith("audio/") ||
+                contentType.contains("mpegurl") ||
+                contentType.contains("dash+xml") ||
+                (response.header("Content-Length")?.toLongOrNull() ?: 0L) > 4L * 1024L * 1024L
+            if (isStreamOrMedia) {
+                response.newBuilder()
+                    .header("Cache-Control", "no-store")
+                    .removeHeader("Pragma")
+                    .build()
+            } else {
+                response
+            }
+        }
         .apply {
             if (ignoreSSL) {
                 ignoreAllSSLErrors()

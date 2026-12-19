@@ -28,6 +28,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -310,6 +311,7 @@ internal fun FrostedRangeDialog(
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
+                                        .minimumInteractiveComponentSize()
                                         .height(40.dp)
                                         .clip(RoundedCornerShape(8.dp))
                                         .background(if (selected) AppColors.Primary else AppColors.SurfaceCard.copy(alpha = 0.72f))
@@ -444,6 +446,7 @@ internal fun EpisodeHoldPreviewDialog(
                 ) {
                     Box(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .background(AppColors.SurfaceCard)
                             .clickable { onDismiss() }
@@ -459,6 +462,7 @@ internal fun EpisodeHoldPreviewDialog(
                     Spacer(modifier = Modifier.width(8.dp))
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .background(AppColors.Primary)
                             .clickable {
@@ -790,6 +794,7 @@ internal fun StreamServersPanelBody(
             ) {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .height(30.dp)
                         .clip(RoundedCornerShape(50))
                         .background(if (activeFilterCount > 0) AppColors.Primary.copy(alpha = 0.22f) else AppColors.SurfaceCard)
@@ -921,6 +926,7 @@ internal fun StreamServersPanelBody(
                         )
                         Box(
                             modifier = Modifier
+                                .minimumInteractiveComponentSize()
                                 .clip(RoundedCornerShape(50))
                                 .background(AppColors.SurfaceCard)
                                 .clickable {
@@ -1189,6 +1195,7 @@ internal fun ServerFilterDropdownPill(
     Box {
         Row(
             modifier = Modifier
+                .minimumInteractiveComponentSize()
                 .height(30.dp)
                 .clip(RoundedCornerShape(50))
                 .background(if (isActive) AppColors.Primary else AppColors.SurfaceCard)

@@ -62,7 +62,8 @@ fun XtreamVideoPlayer(
     onPortraitBack: () -> Unit,
     onOpenPortraitMenu: () -> Unit = {},
     onSelectEpisode: (PlayerEpisodeEntry) -> Unit,
-    onSelectServer: (String) -> Unit
+    onSelectServer: (String) -> Unit,
+    onEnterPip: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -232,7 +233,8 @@ fun XtreamVideoPlayer(
                     }
                 },
                 onOpenEpisodes = { activeDrawer = ActivePlayerDrawer.Episodes },
-                onOpenServers = { activeDrawer = ActivePlayerDrawer.Servers }
+                onOpenServers = { activeDrawer = ActivePlayerDrawer.Servers },
+                onEnterPip = onEnterPip
             )
 
             // Landscape Drawer Scrim
@@ -265,6 +267,7 @@ fun XtreamVideoPlayer(
                     onSetSubtitleDelay = { engine.setSubtitleDelayMs(it) },
                     onImportSubtitle = { engine.importExternalSubtitle(it) },
                     onSelectSpeed = { engine.setPlaybackSpeed(it) },
+                    onSelectChapter = { engine.selectChapter(it) },
                     onDismiss = { activeDrawer = ActivePlayerDrawer.None }
                 )
             }

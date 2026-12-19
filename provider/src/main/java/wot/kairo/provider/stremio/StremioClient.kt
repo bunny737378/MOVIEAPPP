@@ -71,11 +71,22 @@ object StremioClient {
         return "$base/configure$q"
     }
 
+    internal fun formatStremioIdPathSegment(value: String): String {
+        val trimmed = value.trim()
+        return buildString(trimmed.length) {
+            for (ch in trimmed) {
+                when {
+                    ch.isLetterOrDigit() || ch == '/' || ch == ':' || ch == '-' || ch == '_' || ch == '.' || ch == '~' || ch == '@' ->
+                        append(ch)
+                    ch == ' ' -> append("%20")
+                    else -> append(URLEncoder.encode(ch.toString(), "UTF-8").replace("+", "%20"))
+                }
+            }
+        }
+    }
+
     private fun encodeSegment(value: String): String =
         URLEncoder.encode(value, "UTF-8").replace("+", "%20")
-
-    private fun encodeSegmentPreservingColon(value: String): String =
-        value.split(':').joinToString(":") { encodeSegment(it) }
 
     private fun buildExtraPath(extraArgs: LinkedHashMap<String, String>): String {
         if (extraArgs.isEmpty()) return ""
@@ -193,18 +204,14 @@ object StremioClient {
             }
         }
 
-        val encodedType = encodeSegment(type)
+        val formattedType = formatStremioIdPathSegment(type)
+        val formattedId = formatStremioIdPathSegment(id)
         val encodedId = encodeSegment(id)
-        val colonId = if (id.contains(':')) encodeSegmentPreservingColon(id) else null
 
         for (addon in candidates) {
-            val primaryUrl = if (colonId != null && colonId != encodedId) {
-                "${addon.baseUrl}/meta/$encodedType/$colonId.json${addon.querySuffix}"
-            } else {
-                "${addon.baseUrl}/meta/$encodedType/$encodedId.json${addon.querySuffix}"
-            }
-            val secondaryUrl = if (colonId != null && colonId != encodedId) {
-                "${addon.baseUrl}/meta/$encodedType/$encodedId.json${addon.querySuffix}"
+            val primaryUrl = "${addon.baseUrl}/meta/$formattedType/$formattedId.json${addon.querySuffix}"
+            val secondaryUrl = if (!id.contains("://") && formattedId != encodedId) {
+                "${addon.baseUrl}/meta/$formattedType/$encodedId.json${addon.querySuffix}"
             } else null
             val parsed = fetchMetaFromUrl(primaryUrl, defaultType = type)
                 ?: secondaryUrl?.let { fetchMetaFromUrl(it, defaultType = type) }
@@ -219,14 +226,14 @@ object StremioClient {
                 else -> listOf("series", "movie")
             }
             for (cType in cinemetaTypes) {
-                val cinemetaUrl = "https://v3-cinemeta.strem.io/meta/$cType/${encodeSegment(imdbId)}.json"
+                val cinemetaUrl = "https://v3-cinemeta.strem.io/meta/$cType/${formatStremioIdPathSegment(imdbId)}.json"
                 val parsed = fetchMetaFromUrl(cinemetaUrl, defaultType = type)
                 if (parsed != null) return@withContext parsed
             }
         }
 
         if (id.startsWith("kitsu:", ignoreCase = true)) {
-            val kitsuUrl = "https://anime-kitsu.strem.fun/meta/anime/$encodedId.json"
+            val kitsuUrl = "https://anime-kitsu.strem.fun/meta/anime/$formattedId.json"
             val parsed = fetchMetaFromUrl(kitsuUrl, defaultType = type)
             if (parsed != null) return@withContext parsed
         }
@@ -287,19 +294,19 @@ object StremioClient {
 
         if (candidates.isEmpty()) return@withContext
 
-        val encodedType = encodeSegment(type)
+        val formattedType = formatStremioIdPathSegment(type)
+        val formattedId = formatStremioIdPathSegment(videoId)
         val encodedId = encodeSegment(videoId)
-        val colonId = if (videoId.contains(':')) encodeSegmentPreservingColon(videoId) else null
 
         coroutineScope {
             candidates.map { addon ->
                 async(Dispatchers.IO) {
                     try {
                         val candidateUrls = buildList {
-                            if (colonId != null && colonId != encodedId) {
-                                add("${addon.baseUrl}/stream/$encodedType/$colonId.json${addon.querySuffix}")
+                            add("${addon.baseUrl}/stream/$formattedType/$formattedId.json${addon.querySuffix}")
+                            if (!videoId.contains("://") && formattedId != encodedId) {
+                                add("${addon.baseUrl}/stream/$formattedType/$encodedId.json${addon.querySuffix}")
                             }
-                            add("${addon.baseUrl}/stream/$encodedType/$encodedId.json${addon.querySuffix}")
                         }
                         var parsed: List<StremioStream> = emptyList()
                         for (url in candidateUrls) {
@@ -347,9 +354,9 @@ object StremioClient {
         }
         if (candidates.isEmpty()) return@withContext emptyList()
 
-        val encodedType = encodeSegment(type)
+        val formattedType = formatStremioIdPathSegment(type)
+        val formattedId = formatStremioIdPathSegment(videoId)
         val encodedId = encodeSegment(videoId)
-        val colonId = if (videoId.contains(':')) encodeSegmentPreservingColon(videoId) else null
         val collected = java.util.Collections.synchronizedList(mutableListOf<StremioSubtitle>())
 
         coroutineScope {
@@ -357,10 +364,10 @@ object StremioClient {
                 async(Dispatchers.IO) {
                     runCatching {
                         val candidateUrls = buildList {
-                            if (colonId != null && colonId != encodedId) {
-                                add("${addon.baseUrl}/subtitles/$encodedType/$colonId.json${addon.querySuffix}")
+                            add("${addon.baseUrl}/subtitles/$formattedType/$formattedId.json${addon.querySuffix}")
+                            if (!videoId.contains("://") && formattedId != encodedId) {
+                                add("${addon.baseUrl}/subtitles/$formattedType/$encodedId.json${addon.querySuffix}")
                             }
-                            add("${addon.baseUrl}/subtitles/$encodedType/$encodedId.json${addon.querySuffix}")
                         }
                         for (url in candidateUrls) {
                             val text = withTimeoutOrNull(12_000L) {
@@ -406,6 +413,7 @@ object StremioClient {
         val title = obj.optCleanString("title")
         val description = obj.optCleanString("description")
         val fileIdx = if (obj.has("fileIdx") && !obj.isNull("fileIdx")) obj.optInt("fileIdx") else null
+        val streamSources = obj.optJSONArray("sources").toStringList()
         val embeddedSubsArr = obj.optJSONArray("subtitles")
         val embeddedSubs = buildList {
             if (embeddedSubsArr != null) {
@@ -442,6 +450,7 @@ object StremioClient {
             url = url,
             infoHash = infoHash,
             fileIdx = fileIdx,
+            sources = streamSources,
             externalUrl = externalUrl,
             ytId = ytId,
             headers = headers,

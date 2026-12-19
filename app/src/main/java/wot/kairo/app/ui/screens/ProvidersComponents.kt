@@ -47,89 +47,126 @@ internal fun SourceAddInputBar(
     onValueChange: (String) -> Unit,
     placeholder: String,
     isAdding: Boolean,
+    installProgress: Float? = null,
     onSubmit: () -> Unit
 ) {
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)
             .padding(bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(
-            modifier = Modifier
-                .weight(1f)
-                .height(44.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(AppColors.SurfaceCard)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Icon(
-                imageVector = AppIcons.Link,
-                contentDescription = null,
-                tint = AppColors.TextMuted,
-                modifier = Modifier.size(18.dp)
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            BasicTextField(
-                value = value,
-                onValueChange = onValueChange,
-                singleLine = true,
-                enabled = !isAdding,
-                textStyle = TextStyle(
-                    color = AppColors.TextPrimary,
-                    fontSize = 14.sp,
-                    fontFamily = LocalAppFontFamily.current
-                ),
-                cursorBrush = SolidColor(AppColors.Primary),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+            Row(
                 modifier = Modifier
                     .weight(1f)
-                    .testTag("providers_source_input"),
-                decorationBox = { inner ->
-                    if (value.isEmpty()) {
-                        Text(
-                            text = placeholder,
-                            color = AppColors.TextMuted,
-                            fontSize = 13.sp,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    .height(48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.SurfaceCard)
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = AppIcons.Link,
+                    contentDescription = null,
+                    tint = AppColors.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    singleLine = true,
+                    enabled = !isAdding,
+                    textStyle = TextStyle(
+                        color = AppColors.TextPrimary,
+                        fontSize = 14.sp,
+                        fontFamily = LocalAppFontFamily.current
+                    ),
+                    cursorBrush = SolidColor(AppColors.Primary),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { onSubmit() }),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("providers_source_input"),
+                    decorationBox = { inner ->
+                        if (value.isEmpty()) {
+                            Text(
+                                text = placeholder,
+                                color = AppColors.TextMuted,
+                                fontSize = 13.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        inner()
                     }
-                    inner()
+                )
+                if (value.isNotEmpty() && !isAdding) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(AppIcons.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+                    }
                 }
-            )
-            if (value.isNotEmpty() && !isAdding) {
-                IconButton(onClick = { onValueChange("") }) {
-                    Icon(AppIcons.Close, "Clear", tint = AppColors.TextMuted, modifier = Modifier.size(16.dp))
+            }
+
+            Button(
+                onClick = onSubmit,
+                enabled = value.isNotBlank() && !isAdding,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = AppColors.Primary,
+                    contentColor = AppColors.OnPrimary,
+                    disabledContainerColor = AppColors.SurfaceCard,
+                    disabledContentColor = AppColors.TextMuted
+                ),
+                shape = RoundedCornerShape(12.dp),
+                contentPadding = PaddingValues(horizontal = 14.dp),
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("providers_source_add_button")
+            ) {
+                if (isAdding) {
+                    M3InlineSpinner(size = 18.dp, color = AppColors.Primary)
+                } else {
+                    Icon(AppIcons.Add, null, modifier = Modifier.size(17.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Add", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
                 }
             }
         }
 
-        Button(
-            onClick = onSubmit,
-            enabled = value.isNotBlank() && !isAdding,
-            colors = ButtonDefaults.buttonColors(
-                containerColor = AppColors.Primary,
-                contentColor = AppColors.OnPrimary,
-                disabledContainerColor = AppColors.SurfaceCard,
-                disabledContentColor = AppColors.TextMuted
-            ),
-            shape = RoundedCornerShape(12.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            modifier = Modifier
-                .height(48.dp)
-                .testTag("providers_source_add_button")
-        ) {
-            if (isAdding) {
-                M3InlineSpinner(size = 18.dp, color = AppColors.Primary)
-            } else {
-                Icon(AppIcons.Add, null, modifier = Modifier.size(17.dp))
-                Spacer(modifier = Modifier.width(4.dp))
-                Text("Add", fontWeight = FontWeight.Bold, fontSize = 13.5.sp)
+        if (isAdding && installProgress != null) {
+            val pct = (installProgress.coerceIn(0f, 1f) * 100f).toInt()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.SurfaceCard)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(installProgress.coerceIn(0.03f, 1f))
+                            .clip(CircleShape)
+                            .background(AppColors.Primary)
+                    )
+                }
+                Text(
+                    text = if (pct > 0) "Downloading $pct%" else "Downloading...",
+                    color = AppColors.TextSecondary,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }
@@ -144,6 +181,7 @@ internal fun RepositoryFlatItem(
     filterQuery: String,
     onFilterChange: (String) -> Unit,
     installingKeys: Set<String>,
+    installProgressMap: Map<String, Float> = emptyMap(),
     onToggleExpand: () -> Unit,
     onRefresh: () -> Unit,
     onDelete: () -> Unit,
@@ -320,6 +358,7 @@ internal fun RepositoryFlatItem(
                             isInstalled = isInstalled,
                             hasUpdate = hasUpdate,
                             isInstalling = isInstalling,
+                            installProgress = installProgressMap[installKey],
                             onInstall = { onInstall(plugin) },
                             onUninstall = { onUninstall(plugin) }
                         )
@@ -337,6 +376,7 @@ internal fun SitePluginFlatRow(
     isInstalled: Boolean,
     hasUpdate: Boolean,
     isInstalling: Boolean,
+    installProgress: Float? = null,
     onInstall: () -> Unit,
     onUninstall: () -> Unit
 ) {
@@ -412,7 +452,19 @@ internal fun SitePluginFlatRow(
             Spacer(modifier = Modifier.width(8.dp))
 
             if (isInstalling) {
-                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                val pct = ((installProgress ?: 0f).coerceIn(0f, 1f) * 100f).toInt()
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (pct > 0) {
+                        Text(
+                            text = "$pct%",
+                            color = AppColors.Primary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                     M3InlineSpinner(size = 18.dp)
                 }
             } else if (hasUpdate) {
@@ -441,12 +493,32 @@ internal fun SitePluginFlatRow(
                     ),
                     shape = RoundedCornerShape(50),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                    modifier = Modifier.height(30.dp)
+                    modifier = Modifier.heightIn(min = 48.dp)
                 ) {
                     Icon(AppIcons.Download, null, modifier = Modifier.size(14.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text("Install", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
                 }
+            }
+        }
+
+        if (isInstalling && installProgress != null) {
+            val fill = installProgress.coerceIn(0.03f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 62.dp, end = 14.dp, bottom = 8.dp)
+                    .height(3.5.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.SurfaceCard)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fill)
+                        .clip(CircleShape)
+                        .background(AppColors.Primary)
+                )
             }
         }
     }
@@ -516,6 +588,7 @@ internal fun InstalledExtensionFlatRow(
                     val isActive = entry.key == activeProviderKey
                     Row(
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
                             .background(if (isActive) AppColors.Primary else AppColors.SurfaceElevated)
                             .clickable { onSelectEntry(entry) }
@@ -706,6 +779,7 @@ internal fun StremioAddonFlatRow(
             if (providerEntry != null && addon.enabled) {
                 Row(
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clip(RoundedCornerShape(50))
                         .background(if (isActiveProvider) AppColors.Primary else AppColors.SurfaceElevated)
                         .clickable { onSelectAsActive(providerEntry) }
@@ -731,6 +805,7 @@ internal fun StremioAddonFlatRow(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .clip(RoundedCornerShape(50))
                     .background(AppColors.SurfaceElevated)
                     .clickable { onToggleEnabled() }

@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,8 +48,10 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import wot.kairo.app.data.AppPrefsStore
 import wot.kairo.app.data.BlurSettingsStore
 import wot.kairo.app.data.PipPlaybackCoordinator
+import wot.kairo.app.data.RecentPlaybackItem
 import wot.kairo.app.data.SubtitlePrefsStore
 import wot.kairo.app.data.WatchProgressStore
 import wot.kairo.app.data.WatchlistStore
@@ -73,6 +76,7 @@ import wot.kairo.player.engine.XtreamPlayerEngine
 import wot.kairo.player.model.PlaybackSource
 import wot.kairo.player.model.PlayerEpisodeEntry
 import wot.kairo.player.model.PlayerServerEntry
+import wot.kairo.player.model.PlayerSkipSegment
 import wot.kairo.player.model.PlayerSubtitleSource
 import wot.kairo.player.ui.PlayerPortraitMenuSheet
 import wot.kairo.player.ui.XtreamVideoPlayer
@@ -176,6 +180,7 @@ fun MetaScreen(
     offlineGroup: OfflineMetaGroup? = null,
     initialDownloadItem: DownloadItem? = null,
     isInPictureInPicture: Boolean = LocalIsInPictureInPicture.current,
+    onEnterPip: (() -> Unit)? = null,
     onBack: () -> Unit,
     onMediaClick: (MediaCardItem, Rect?) -> Unit,
     onOpenDownloads: () -> Unit = {}
@@ -205,7 +210,7 @@ fun MetaScreen(
             ) {}
     ) {
         when {
-            state.isLoading -> {
+            state.isLoading && state.data == null -> {
                 Box(modifier = Modifier.fillMaxSize()) {
                     M3LoadingView()
                     IconButton(
@@ -220,7 +225,7 @@ fun MetaScreen(
                 }
             }
 
-            state.errorMessage != null || state.data == null -> {
+            (state.errorMessage != null || state.data == null) && state.data == null -> {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -260,9 +265,12 @@ fun MetaScreen(
                     meta = meta,
                     fallbackItem = item,
                     initialDownloadItem = initialDownloadItem,
+                    isEpisodesLoading = state.isLoading,
+                    isOfflineFallback = state.isOfflineFallback,
                     isSaved = isSaved,
                     isTopOverlay = isTopOverlay,
                     isInPictureInPicture = isInPictureInPicture,
+                    onEnterPip = onEnterPip,
                     streamState = streamState,
                     onBack = {
                         vm.dismissPlayer()
@@ -315,9 +323,12 @@ private fun MetaLoadedContent(
     meta: MetaUiData,
     fallbackItem: MediaCardItem,
     initialDownloadItem: DownloadItem?,
+    isEpisodesLoading: Boolean,
+    isOfflineFallback: Boolean,
     isSaved: Boolean,
     isTopOverlay: Boolean,
     isInPictureInPicture: Boolean,
+    onEnterPip: (() -> Unit)?,
     streamState: StreamSheetState,
     onBack: () -> Unit,
     onDismissPlayerOnly: () -> Unit,
@@ -343,6 +354,10 @@ private fun MetaLoadedContent(
     val coroutineScope = rememberCoroutineScope()
     val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
     val subtitleStyle by SubtitlePrefsStore.subtitleStyle.collectAsState()
+    val defaultQualityHeight by AppPrefsStore.defaultQualityHeight.collectAsState()
+    val preferredAudioLang by AppPrefsStore.preferredAudioLanguage.collectAsState()
+    val preferredSecondaryAudioLang by AppPrefsStore.preferredSecondaryAudioLanguage.collectAsState()
+    val preferredSubtitleLang by AppPrefsStore.preferredSubtitleLanguage.collectAsState()
     val downloads by DownloadStore.downloads.collectAsState()
     val progressMap by WatchProgressStore.progressByMediaKey.collectAsState()
     val seriesLastWatchedMap by WatchProgressStore.seriesLastWatched.collectAsState()
@@ -351,6 +366,21 @@ private fun MetaLoadedContent(
 
     val playerEngine = remember {
         XtreamPlayerEngine(context, ProviderController.playbackOkHttpClient())
+    }
+
+    LaunchedEffect(
+        playerEngine,
+        defaultQualityHeight,
+        preferredAudioLang,
+        preferredSecondaryAudioLang,
+        preferredSubtitleLang
+    ) {
+        playerEngine.updatePreferences(
+            preferredQualityHeight = defaultQualityHeight.takeIf { it > 0 },
+            preferredAudioLang = preferredAudioLang,
+            secondaryAudioLang = preferredSecondaryAudioLang.takeIf { !it.equals("None", ignoreCase = true) },
+            preferredSubLang = preferredSubtitleLang.takeIf { !it.equals("Off", ignoreCase = true) }
+        )
     }
 
     var activePanel by remember(meta.url) { mutableStateOf(ActiveMetaPanel.None) }
@@ -644,10 +674,90 @@ private fun MetaLoadedContent(
                         externalSubtitles = mergedSubs,
                         mediaType = meta.typeLabel,
                         initialResumeMs = resumeMs,
-                        autoPlay = autoPlayActiveSession
+                        autoPlay = autoPlayActiveSession,
+                        infoHash = selectedServer.infoHash,
+                        fileIdx = selectedServer.fileIdx,
+                        sources = selectedServer.sources
                     )
                 )
             }
+        }
+    }
+
+    LaunchedEffect(streamState.activeKey, activeStreamEpisode?.number, meta.url) {
+        if (streamState.activeKey == null) {
+            playerEngine.updateSkipSegments(emptyList())
+        } else {
+            val epNum = activeStreamEpisode?.number
+            val isAnimeLike = meta.typeLabel.contains("Anime", ignoreCase = true) ||
+                meta.tags.any { it.contains("Anime", ignoreCase = true) } ||
+                meta.hasAnySub || meta.hasAnyDub
+            if (epNum != null && epNum > 0) {
+                val skipSegs = runCatching {
+                    ProviderController.fetchAniSkipSegments(
+                        title = meta.title,
+                        episodeNumber = epNum,
+                        year = meta.year,
+                        metaUrl = meta.url,
+                        isAnimeLike = isAnimeLike
+                    )
+                }.getOrDefault(emptyList())
+                playerEngine.updateSkipSegments(
+                    skipSegs.map { seg ->
+                        PlayerSkipSegment(
+                            type = seg.type,
+                            label = seg.label,
+                            startMs = seg.startMs,
+                            endMs = seg.endMs
+                        )
+                    }
+                )
+            } else {
+                playerEngine.updateSkipSegments(emptyList())
+            }
+        }
+    }
+
+    LaunchedEffect(playerUiState.hasUserStarted, playerUiState.isPrepared, streamState.activeKey) {
+        if (streamState.activeKey != null && (playerUiState.hasUserStarted || playerUiState.isPrepared)) {
+            val ep = activeStreamEpisode
+            val totalEps = meta.seasons.sumOf { it.episodes.size }
+            val recentCard = MediaCardItem(
+                title = meta.title,
+                url = meta.url,
+                apiName = meta.apiName,
+                apiKey = meta.apiKey.ifBlank { fallbackItem.apiKey },
+                posterUrl = meta.posterUrl ?: fallbackItem.posterUrl,
+                posterHeaders = meta.posterHeaders.ifEmpty { fallbackItem.posterHeaders },
+                type = if (ep == null && (meta.isMovieLike || totalEps <= 1)) "Movie" else meta.typeLabel,
+                shortType = if (ep == null && (meta.isMovieLike || totalEps <= 1)) "Movie" else fallbackItem.shortType,
+                quality = fallbackItem.quality,
+                score = meta.score ?: fallbackItem.score,
+                year = meta.year ?: fallbackItem.year,
+                hasSub = ep?.hasSub ?: meta.hasAnySub,
+                hasDub = ep?.hasDub ?: meta.hasAnyDub,
+                episodeCount = totalEps.takeIf { it > 1 }
+            )
+            val mKey = if (ep != null) {
+                WatchProgressStore.episodeMediaKey(meta.url, ep.data)
+            } else {
+                WatchProgressStore.movieMediaKey(meta.url)
+            }
+            WatchlistStore.recordPlaybackRecent(
+                RecentPlaybackItem(
+                    mediaKey = mKey,
+                    cardItem = recentCard,
+                    episodeData = ep?.data,
+                    episodeNumber = ep?.number,
+                    seasonNumber = ep?.season,
+                    episodeTitle = ep?.title,
+                    thumbnailUrl = ep?.posterUrl ?: meta.backgroundUrl ?: meta.posterUrl ?: fallbackItem.posterUrl,
+                    runtimeMinutes = ep?.runTime ?: meta.durationMinutes,
+                    score = ep?.score ?: meta.score,
+                    hasSub = ep?.hasSub ?: meta.hasAnySub,
+                    hasDub = ep?.hasDub ?: meta.hasAnyDub
+                )
+            )
         }
     }
 
@@ -773,6 +883,7 @@ private fun MetaLoadedContent(
     val currentDownloadsMap by rememberUpdatedState(downloadByMediaKey)
     val currentActiveEpData by rememberUpdatedState(streamState.activeEpisodeData)
     val currentPipState by rememberUpdatedState(isInPictureInPicture)
+    val currentOnEnterPip by rememberUpdatedState(onEnterPip)
 
     val sharedVideoPlayer = remember(playerEngine, playerGlassState) {
         movableContentOf {
@@ -821,7 +932,8 @@ private fun MetaLoadedContent(
                         onEpisodeClick(targetEp, epDl)
                     }
                 },
-                onSelectServer = onSelectServerId
+                onSelectServer = onSelectServerId,
+                onEnterPip = currentOnEnterPip
             )
         }
     }
@@ -1009,7 +1121,7 @@ private fun MetaLoadedContent(
                         )
                     }
 
-                    if (hasEpisodes) {
+                    if (hasEpisodes || isEpisodesLoading) {
                         item(key = "episodes_header") {
                             MetaEpisodesHeader(
                                 episodeCount = baseSeasonEpisodes.size,
@@ -1043,66 +1155,78 @@ private fun MetaLoadedContent(
                             }
                         }
 
-                        when (episodeLayout) {
-                            EpisodeLayoutMode.Detailed -> {
-                                itemsIndexed(
-                                    items = visibleEpisodes,
-                                    key = { idx, it -> "ep_det_${idx}_${it.season}_${it.number}_${it.data}" }
-                                ) { _, ep ->
-                                    val epDownload = downloadByMediaKey["ep::${meta.url}::${ep.data}"]
-                                    DetailedEpisodeRow(
-                                        episode = ep,
-                                        fallbackPoster = episodeThumbFallback,
-                                        headers = meta.posterHeaders,
-                                        mediaType = meta.typeLabel,
-                                        isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
-                                        progressFraction = progressByEpData[ep.data] ?: 0f,
-                                        downloadItem = epDownload,
-                                        onDownloadClick = {
-                                            if (streamState.isExpanded) onMinimizeStreams()
-                                            downloadEpisodeTarget = ep
-                                            activePanel = ActiveMetaPanel.DownloadPicker
-                                        },
-                                        onLongHoldPreview = { target -> previewEpisode = target },
-                                        onClick = {
-                                            activePanel = ActiveMetaPanel.None
-                                            if (ep.data != streamState.activeEpisodeData) {
-                                                autoPlayActiveSession = false
-                                                playerEngine.stopImmediatelyForSwitch()
+                        if (hasEpisodes) {
+                            when (episodeLayout) {
+                                EpisodeLayoutMode.Detailed -> {
+                                    itemsIndexed(
+                                        items = visibleEpisodes,
+                                        key = { idx, it -> "ep_det_${idx}_${it.season}_${it.number}_${it.data}" }
+                                    ) { _, ep ->
+                                        val epDownload = downloadByMediaKey["ep::${meta.url}::${ep.data}"]
+                                        DetailedEpisodeRow(
+                                            episode = ep,
+                                            fallbackPoster = episodeThumbFallback,
+                                            headers = meta.posterHeaders,
+                                            mediaType = meta.typeLabel,
+                                            isActive = streamState.activeEpisodeData != null && ep.data == streamState.activeEpisodeData,
+                                            progressFraction = progressByEpData[ep.data] ?: 0f,
+                                            downloadItem = epDownload,
+                                            onDownloadClick = {
+                                                if (streamState.isExpanded) onMinimizeStreams()
+                                                downloadEpisodeTarget = ep
+                                                activePanel = ActiveMetaPanel.DownloadPicker
+                                            },
+                                            onLongHoldPreview = { target -> previewEpisode = target },
+                                            onClick = {
+                                                activePanel = ActiveMetaPanel.None
+                                                if (ep.data != streamState.activeEpisodeData) {
+                                                    autoPlayActiveSession = false
+                                                    playerEngine.stopImmediatelyForSwitch()
+                                                }
+                                                onEpisodeClick(ep, epDownload)
                                             }
-                                            onEpisodeClick(ep, epDownload)
-                                        }
-                                    )
+                                        )
+                                    }
+                                }
+
+                                EpisodeLayoutMode.Grid -> {
+                                    val gridRows = visibleEpisodes.chunked(5)
+                                    items(gridRows.size, key = { "ep_grid_$it" }) { rowIdx ->
+                                        EpisodeNumberGridRow(
+                                            rowEpisodes = gridRows[rowIdx],
+                                            fallbackPoster = episodeThumbFallback,
+                                            headers = meta.posterHeaders,
+                                            metaUrl = meta.url,
+                                            downloadByMediaKey = downloadByMediaKey,
+                                            progressByEpisodeData = progressByEpData,
+                                            activeEpisodeData = streamState.activeEpisodeData,
+                                            onDownloadClick = { ep ->
+                                                if (streamState.isExpanded) onMinimizeStreams()
+                                                downloadEpisodeTarget = ep
+                                                activePanel = ActiveMetaPanel.DownloadPicker
+                                            },
+                                            onLongHoldPreview = { target -> previewEpisode = target },
+                                            onEpisodeClick = { ep ->
+                                                activePanel = ActiveMetaPanel.None
+                                                if (ep.data != streamState.activeEpisodeData) {
+                                                    autoPlayActiveSession = false
+                                                    playerEngine.stopImmediatelyForSwitch()
+                                                }
+                                                val epDl = downloadByMediaKey["ep::${meta.url}::${ep.data}"]
+                                                onEpisodeClick(ep, epDl)
+                                            }
+                                        )
+                                    }
                                 }
                             }
+                        }
 
-                            EpisodeLayoutMode.Grid -> {
-                                val gridRows = visibleEpisodes.chunked(5)
-                                items(gridRows.size, key = { "ep_grid_$it" }) { rowIdx ->
-                                    EpisodeNumberGridRow(
-                                        rowEpisodes = gridRows[rowIdx],
-                                        fallbackPoster = episodeThumbFallback,
-                                        headers = meta.posterHeaders,
-                                        metaUrl = meta.url,
-                                        downloadByMediaKey = downloadByMediaKey,
-                                        progressByEpisodeData = progressByEpData,
-                                        activeEpisodeData = streamState.activeEpisodeData,
-                                        onDownloadClick = { ep ->
-                                            if (streamState.isExpanded) onMinimizeStreams()
-                                            downloadEpisodeTarget = ep
-                                            activePanel = ActiveMetaPanel.DownloadPicker
-                                        },
-                                        onLongHoldPreview = { target -> previewEpisode = target },
-                                        onEpisodeClick = { ep ->
-                                            activePanel = ActiveMetaPanel.None
-                                            if (ep.data != streamState.activeEpisodeData) {
-                                                autoPlayActiveSession = false
-                                                playerEngine.stopImmediatelyForSwitch()
-                                            }
-                                            val epDl = downloadByMediaKey["ep::${meta.url}::${ep.data}"]
-                                            onEpisodeClick(ep, epDl)
-                                        }
-                                    )
+                        if (isEpisodesLoading && (isOfflineFallback || !hasEpisodes)) {
+                            item(key = "episodes_loading_skeleton") {
+                                if (episodeLayout == EpisodeLayoutMode.Grid) {
+                                    EpisodeSkeletonGrid(rows = 2)
+                                } else {
+                                    EpisodeSkeletonList(count = 4)
                                 }
                             }
                         }
@@ -1134,6 +1258,7 @@ private fun MetaLoadedContent(
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(50))
                                             .clickable { isRecommendationsDrawerOpen = true }
                                             .padding(horizontal = 8.dp, vertical = 4.dp)
@@ -1160,6 +1285,57 @@ private fun MetaLoadedContent(
             }
 
             val showStickyBar = !isPlayerActive && activePanel == ActiveMetaPanel.None
+            val unifiedMorphContent: (@Composable () -> Unit)? = if (showStickyBar && showScrollMorphBar) {
+                {
+                    MetaScrollMorphRow(
+                        seasons = seasons,
+                        selectedSeasonIndex = safeSeasonIndex,
+                        hasMultipleChunks = episodeChunks.size > 1,
+                        rangeLabel = currentChunk?.label.orEmpty(),
+                        isSaved = isSaved,
+                        hasEpisodes = hasEpisodes,
+                        isMovieLike = meta.isMovieLike || !meta.movieDataUrl.isNullOrBlank(),
+                        activeStreamLabel = activeStreamLabel,
+                        isStreamExpanded = streamState.isExpanded,
+                        hasRecommendations = meta.recommendations.isNotEmpty(),
+                        isRecommendationsOpen = isRecommendationsDrawerOpen,
+                        onSelectSeason = { idx ->
+                            selectedSeasonIndex = idx
+                            selectedRangeIndex = 0
+                        },
+                        onOpenRangePicker = { activePanel = ActiveMetaPanel.Range },
+                        onExpandStreams = {
+                            activePanel = ActiveMetaPanel.None
+                            onExpandStreams()
+                        },
+                        onMoviePlayClick = {
+                            activePanel = ActiveMetaPanel.None
+                            autoPlayActiveSession = true
+                            val movieDl = downloadByMediaKey["movie::${meta.url}"]
+                            if (streamState.activeKey != null) {
+                                playerEngine.startPlayback()
+                            } else {
+                                onMovieStreamsClick(movieDl, false)
+                            }
+                        },
+                        onMovieServersClick = {
+                            activePanel = ActiveMetaPanel.None
+                            val movieDl = downloadByMediaKey["movie::${meta.url}"]
+                            onMovieStreamsClick(movieDl, true)
+                        },
+                        onToggleWatchlist = onToggleWatchlist,
+                        onOpenDescription = { activePanel = ActiveMetaPanel.Description },
+                        onSeeDownloads = {
+                            playerEngine.pause()
+                            onOpenDownloads()
+                        },
+                        onToggleRecommendations = {
+                            isRecommendationsDrawerOpen = !isRecommendationsDrawerOpen
+                        }
+                    )
+                }
+            } else null
+
             MetaStickyTopBar(
                 title = meta.title,
                 isSaved = isSaved,
@@ -1168,7 +1344,8 @@ private fun MetaLoadedContent(
                 blurRadiusDp = blurRadius,
                 onBack = onBack,
                 onToggleWatchlist = onToggleWatchlist,
-                modifier = Modifier.align(Alignment.TopCenter)
+                modifier = Modifier.align(Alignment.TopCenter),
+                morphBarContent = unifiedMorphContent
             )
 
             // Embedded 16:9 Portrait Player (no clipToBounds on wrapper so seekbar thumb can sit cleanly at bottom edge)
@@ -1217,7 +1394,7 @@ private fun MetaLoadedContent(
             }
 
             AnimatedVisibility(
-                visible = showScrollMorphBar,
+                visible = showScrollMorphBar && isPlayerActive,
                 enter = fadeIn(tween(180)),
                 exit = fadeOut(tween(150)),
                 modifier = Modifier
@@ -1433,6 +1610,13 @@ private fun MetaLoadedContent(
                     onDismiss = { showPortraitMenuSheet = false },
                     onShiftSubtitleDelay = { playerEngine.shiftSubtitleDelay(it) },
                     onSetSubtitleDelay = { playerEngine.setSubtitleDelayMs(it) },
+                    onImportSubtitle = { uri ->
+                        playerEngine.importExternalSubtitle(uri) { ok, msg ->
+                            if (ok) AppToastManager.showSuccess("Loaded $msg")
+                            else AppToastManager.show(msg)
+                        }
+                    },
+                    onSelectChapter = { chapter -> playerEngine.selectChapter(chapter) },
                     glassContainer = { mod, shape, content ->
                         GlassBackdropBox(
                             glassState = metaGlassState,

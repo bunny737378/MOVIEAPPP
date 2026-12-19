@@ -61,6 +61,10 @@ android {
         localeFilters += listOf("en")
     }
 
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = true
@@ -82,6 +86,10 @@ android {
             )
         }
     }
+}
+
+configurations.matching { it.name.contains("UnitTest") }.configureEach {
+    exclude(group = "org.conscrypt", module = "conscrypt-android")
 }
 
 tasks.withType<KotlinJvmCompile>().configureEach {
@@ -147,4 +155,8 @@ dependencies {
     // implementation(libs.kotlinx.collections.immutable)
     // implementation(libs.gson)
     // implementation(libs.fuzzywuzzy)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
 }

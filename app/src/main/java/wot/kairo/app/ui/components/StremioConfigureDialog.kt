@@ -139,10 +139,10 @@ fun StremioConfigureDialog(
                     )
                 }
 
-                IconButton(onClick = { webViewRef?.reload() }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { webViewRef?.reload() }) {
                     Icon(AppIcons.Refresh, "Reload", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
                 }
-                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = onDismiss) {
                     Icon(AppIcons.Close, "Close", tint = AppColors.TextSecondary, modifier = Modifier.size(19.dp))
                 }
             }

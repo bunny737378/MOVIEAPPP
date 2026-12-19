@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -293,10 +294,13 @@ fun SearchScreen(
                                         color = AppColors.TextSecondary,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Medium,
-                                        modifier = Modifier.clickable {
-                                            WatchlistStore.clearRecentSearches()
-                                            AppToastManager.showSuccess("Search history cleared")
-                                        }
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .clickable {
+                                                WatchlistStore.clearRecentSearches()
+                                                AppToastManager.showSuccess("Search history cleared")
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
                                     )
                                 }
                             }
@@ -712,6 +716,7 @@ private fun ProviderCircularScopeBadge(
 
     Column(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .width(60.dp)
             .clickable { onClick() }
             .testTag("search_provider_badge_${provider.key}"),
@@ -832,6 +837,7 @@ fun ActiveFilterSummaryBar(
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .clickable { onReset() }
                         .padding(horizontal = 6.dp, vertical = 4.dp)
                 )
@@ -847,6 +853,7 @@ private fun ActiveFilterTag(
 ) {
     Row(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .background(AppColors.SurfaceElevated)
             .clickable { onClear() }
@@ -985,6 +992,7 @@ fun SearchFilterBottomSheet(
                             val selected = filters.minRating == min
                             Row(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(8.dp))
                                     .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
                                     .clickable { onRatingChange(min) }
@@ -1052,7 +1060,7 @@ fun SearchFilterBottomSheet(
                 shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .height(48.dp)
             ) {
                 Text("Done", fontWeight = FontWeight.Bold, fontSize = 14.sp)
             }
@@ -1068,6 +1076,7 @@ private fun FilterOptionChip(
 ) {
     Box(
         modifier = Modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
             .clickable { onClick() }

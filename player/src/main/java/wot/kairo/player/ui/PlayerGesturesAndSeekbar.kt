@@ -56,6 +56,9 @@ import kotlin.math.roundToInt
 
 import androidx.compose.runtime.rememberUpdatedState
 
+import wot.kairo.player.model.PlayerChapterEntry
+import wot.kairo.player.model.PlayerSkipSegment
+
 @Composable
 internal fun SleekSeekBar(
     positionMs: Long,
@@ -65,7 +68,9 @@ internal fun SleekSeekBar(
     onScrubbingChange: (Boolean) -> Unit,
     onPreviewSeek: (Long, Float, Boolean) -> Unit,
     modifier: Modifier = Modifier,
-    flushBottom: Boolean = false
+    flushBottom: Boolean = false,
+    skipSegments: List<PlayerSkipSegment> = emptyList(),
+    chapters: List<PlayerChapterEntry> = emptyList()
 ) {
     val accent = MaterialTheme.colorScheme.secondary
     val latestDurationMs by rememberUpdatedState(durationMs)
@@ -172,6 +177,21 @@ internal fun SleekSeekBar(
                     cornerRadius = corner
                 )
             }
+            if (durationMs > 0L && skipSegments.isNotEmpty()) {
+                val durF = safeDuration.toFloat()
+                skipSegments.forEach { seg ->
+                    val sFrac = (seg.startMs.toFloat() / durF).coerceIn(0f, 1f)
+                    val eFrac = (seg.endMs.toFloat() / durF).coerceIn(sFrac, 1f)
+                    if (eFrac > sFrac) {
+                        drawRoundRect(
+                            color = Color(0xFFFFD54F).copy(alpha = 0.78f),
+                            topLeft = Offset(size.width * sFrac, topY),
+                            size = Size(size.width * (eFrac - sFrac), th),
+                            cornerRadius = corner
+                        )
+                    }
+                }
+            }
             if (progressFraction > 0f) {
                 drawRoundRect(
                     color = accent,
@@ -179,6 +199,19 @@ internal fun SleekSeekBar(
                     size = Size(size.width * progressFraction, th),
                     cornerRadius = corner
                 )
+            }
+            if (durationMs > 0L && chapters.size > 1) {
+                val durF = safeDuration.toFloat()
+                val tickW = 2.dp.toPx()
+                chapters.drop(1).forEach { ch ->
+                    val cFrac = (ch.startMs.toFloat() / durF).coerceIn(0f, 1f)
+                    val x = (size.width * cFrac - tickW / 2f).coerceIn(0f, size.width - tickW)
+                    drawRect(
+                        color = Color.Black.copy(alpha = 0.72f),
+                        topLeft = Offset(x, topY - 0.5.dp.toPx()),
+                        size = Size(tickW, th + 1.dp.toPx())
+                    )
+                }
             }
             val thumbCenterX = (size.width * progressFraction)
                 .coerceIn(baseThumbRadius, (size.width - baseThumbRadius).coerceAtLeast(baseThumbRadius))

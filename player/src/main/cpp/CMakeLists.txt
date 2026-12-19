@@ -44,6 +44,7 @@ add_library(player SHARED
     property.cpp
     event.cpp
     thumbnail.cpp
+    remux.cpp
 )
 
 target_link_libraries(player

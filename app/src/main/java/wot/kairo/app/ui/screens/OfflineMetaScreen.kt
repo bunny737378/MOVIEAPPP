@@ -49,14 +49,10 @@ import wot.kairo.app.download.DownloadStore
 import wot.kairo.app.download.formatBytesCompact
 import wot.kairo.app.ui.components.AppIcons
 import wot.kairo.app.ui.components.AppToastManager
-import wot.kairo.app.ui.components.M3InlineSpinner
 import wot.kairo.app.ui.components.NotchedEpisodeThumbnail
 import wot.kairo.app.ui.components.buildCoilRequest
-import wot.kairo.app.ui.components.horizontalScrollEdgeFade
 import wot.kairo.app.ui.theme.AppColors
-import wot.kairo.provider.controller.ProviderController
 import wot.kairo.provider.data.MediaCardItem
-import wot.kairo.provider.data.MetaUiData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -123,7 +119,7 @@ fun OfflineMetaScreen(
     group: OfflineMetaGroup,
     onBack: () -> Unit,
     onPlayDownload: (DownloadItem, OfflineMetaGroup) -> Unit,
-    onOpenOnlineMeta: (MediaCardItem) -> Unit
+    onOpenOnlineMeta: (MediaCardItem, OfflineMetaGroup) -> Unit
 ) {
     BackHandler { onBack() }
 
@@ -179,36 +175,10 @@ fun OfflineMetaScreen(
     }
     val canSyncOnline = resolvedMetaUrl.isNotBlank() && (resolvedApiKey.isNotBlank() || resolvedApiName.isNotBlank())
 
-    var onlineMeta by remember(resolvedMetaUrl) { mutableStateOf<MetaUiData?>(null) }
-    var isSyncingOnline by remember(resolvedMetaUrl) { mutableStateOf(false) }
-
-    LaunchedEffect(resolvedMetaUrl, resolvedApiKey, resolvedApiName) {
-        if (!canSyncOnline) return@LaunchedEffect
-        isSyncingOnline = true
-        val fetched = withContext(Dispatchers.IO) {
-            runCatching {
-                ProviderController.loadMeta(
-                    MediaCardItem(
-                        title = group.title,
-                        url = resolvedMetaUrl,
-                        apiName = resolvedApiName,
-                        apiKey = resolvedApiKey,
-                        posterUrl = group.posterUrl,
-                        posterHeaders = group.headers,
-                        type = group.mediaType.orEmpty()
-                    )
-                )
-            }.getOrNull()
-        }
-        onlineMeta = fetched
-        isSyncingOnline = false
-    }
-
-    val displayTitle = onlineMeta?.title?.takeIf { it.isNotBlank() } ?: group.title
-    val heroPosterUrl = onlineMeta?.posterUrl ?: group.posterUrl ?: primaryItem.posterUrl
-    val resolvedHeaders = onlineMeta?.posterHeaders?.takeIf { it.isNotEmpty() } ?: group.headers
-    val resolvedType = onlineMeta?.typeLabel?.takeIf { it.isNotBlank() }
-        ?: group.mediaType?.takeIf { it.isNotBlank() }
+    val displayTitle = group.title
+    val heroPosterUrl = group.posterUrl ?: primaryItem.posterUrl
+    val resolvedHeaders = group.headers
+    val resolvedType = group.mediaType?.takeIf { it.isNotBlank() }
         ?: if (isMovieLike) "Movie" else "Series"
     val typeIcon = remember(resolvedType) { AppIcons.mediaTypeIcon(resolvedType) }
 
@@ -277,12 +247,14 @@ fun OfflineMetaScreen(
             MediaCardItem(
                 title = displayTitle,
                 url = resolvedMetaUrl,
-                apiName = onlineMeta?.apiName ?: resolvedApiName,
-                apiKey = onlineMeta?.apiKey ?: resolvedApiKey,
-                posterUrl = onlineMeta?.posterUrl ?: group.posterUrl,
+                apiName = resolvedApiName,
+                apiKey = resolvedApiKey,
+                posterUrl = heroPosterUrl,
                 posterHeaders = resolvedHeaders,
-                type = resolvedType
-            )
+                type = resolvedType,
+                score = primaryItem.episodeScore
+            ),
+            liveGroup
         )
     }
 
@@ -399,10 +371,6 @@ fun OfflineMetaScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
-
-                                if (isSyncingOnline) {
-                                    M3InlineSpinner(size = 13.dp)
-                                }
                             }
 
                             Text(
@@ -416,8 +384,6 @@ fun OfflineMetaScreen(
                             )
 
                             val metaSummary = buildList {
-                                onlineMeta?.year?.takeIf { it > 0 }?.let { add(it.toString()) }
-                                onlineMeta?.score?.takeIf { it.isNotBlank() }?.let { add("★ $it") }
                                 if (!isMovieLike) add("${liveItems.size} Episodes")
                                 add(formatBytesCompact(totalBytes))
                                 primaryItem.qualityLabel.takeIf { it.isNotBlank() }?.let { add(it) }
@@ -492,47 +458,6 @@ fun OfflineMetaScreen(
                 }
             }
 
-            val plotText = onlineMeta?.plot?.trim().orEmpty()
-            if (plotText.isNotBlank()) {
-                item(key = "offline_plot") {
-                    Text(
-                        text = plotText,
-                        color = AppColors.TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        maxLines = 5,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
-                    )
-                }
-            }
-
-            val tags = onlineMeta?.tags.orEmpty()
-            if (tags.isNotEmpty()) {
-                item(key = "offline_tags") {
-                    LazyRow(
-                        modifier = Modifier.horizontalScrollEdgeFade(0.05f),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(tags, key = { "off_tag_$it" }) { tag ->
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(AppColors.SurfaceCard)
-                                    .padding(horizontal = 11.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = tag,
-                                    color = AppColors.TextSecondary,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Medium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
 
             item(key = "offline_items_header") {
                 Row(

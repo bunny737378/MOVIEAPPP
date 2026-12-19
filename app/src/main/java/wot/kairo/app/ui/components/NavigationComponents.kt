@@ -31,7 +31,7 @@ enum class MainTab(
     Search("Search", AppIcons.Search, AppIcons.SearchOutlined),
     Library("Library", AppIcons.Bookmarks, AppIcons.BookmarksOutlined),
     Providers("Providers", AppIcons.Extension, AppIcons.ExtensionOutlined),
-    Settings("Settings", AppIcons.Settings, AppIcons.SettingsOutlined)
+    Me("Me", AppIcons.Person, AppIcons.Person)
 }
 
 /**

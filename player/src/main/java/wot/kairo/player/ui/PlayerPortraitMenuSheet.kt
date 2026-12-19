@@ -51,14 +51,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material3.minimumInteractiveComponentSize
+import wot.kairo.player.model.PlayerChapterEntry
 import wot.kairo.player.model.PlayerUiState
 
 private enum class PortraitMenuPage(val title: String) {
     Root("Player Settings"),
     Quality("Video Quality"),
     Audio("Audio Track"),
-    Caption("Subtitles"),
+    Subtitles("Subtitles"),
     AdvanceSync("Advance Sync"),
+    Chapters("Chapters"),
     Speed("Playback Speed")
 }
 
@@ -77,6 +80,7 @@ fun PlayerPortraitMenuSheet(
     onShiftSubtitleDelay: (Long) -> Unit = {},
     onSetSubtitleDelay: (Long) -> Unit = {},
     onImportSubtitle: (Uri) -> Unit = {},
+    onSelectChapter: (PlayerChapterEntry) -> Unit = {},
     glassContainer: PlayerGlassContainer = { mod, shape, content ->
         Box(
             modifier = mod
@@ -108,7 +112,6 @@ fun PlayerPortraitMenuSheet(
         when {
             state.selectedVideoTrackId != null ->
                 state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label ?: "Original"
-            hasMultiQuality -> "Auto"
             state.videoTracks.size == 1 -> state.videoTracks.first().label
             !state.activeSource?.qualityLabel.isNullOrBlank() -> state.activeSource!!.qualityLabel
             state.videoHeight > 0 -> "${state.videoHeight}p"
@@ -123,7 +126,7 @@ fun PlayerPortraitMenuSheet(
             ?: "Default"
     }
 
-    val currentCaptionLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
+    val currentSubtitleLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
         if (!state.subtitlesEnabled || state.selectedSubtitleTrackId == null) "Off"
         else state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleTrackId }?.label ?: "On"
     }
@@ -172,7 +175,7 @@ fun PlayerPortraitMenuSheet(
                         IconButton(
                             onClick = {
                                 page = if (page == PortraitMenuPage.AdvanceSync) {
-                                    PortraitMenuPage.Caption
+                                    PortraitMenuPage.Subtitles
                                 } else {
                                     PortraitMenuPage.Root
                                 }
@@ -213,7 +216,7 @@ fun PlayerPortraitMenuSheet(
                     targetState = page,
                     transitionSpec = {
                         val toPrev = targetState == PortraitMenuPage.Root ||
-                            (initialState == PortraitMenuPage.AdvanceSync && targetState == PortraitMenuPage.Caption)
+                            (initialState == PortraitMenuPage.AdvanceSync && targetState == PortraitMenuPage.Subtitles)
                         (slideInHorizontally(animationSpec = tween(190)) { width ->
                             if (toPrev) -width / 3 else width / 3
                         } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(animationSpec = tween(150)) { width ->
@@ -237,7 +240,7 @@ fun PlayerPortraitMenuSheet(
                             maxHeight = maxContentHeight,
                             onSelectCue = { cue ->
                                 onSetSubtitleDelay(state.currentPositionMs - cue.startMs)
-                                page = PortraitMenuPage.Caption
+                                page = PortraitMenuPage.Subtitles
                             }
                         )
                     } else {
@@ -269,12 +272,25 @@ fun PlayerPortraitMenuSheet(
                                     )
                                     PortraitMenuRootItem(
                                         icon = PlayerIcons.SubtitlesOn,
-                                        title = "Captions",
-                                        value = currentCaptionLabel,
+                                        title = "Subtitles",
+                                        value = currentSubtitleLabel,
                                         showChevron = true,
                                         enabled = true,
-                                        onClick = { page = PortraitMenuPage.Caption }
+                                        onClick = { page = PortraitMenuPage.Subtitles }
                                     )
+                                    if (state.chapters.isNotEmpty()) {
+                                        val activeChapter = state.chapters.lastOrNull {
+                                            state.currentPositionMs >= it.startMs
+                                        }
+                                        PortraitMenuRootItem(
+                                            icon = PlayerIcons.Chapters,
+                                            title = "Chapters",
+                                            value = activeChapter?.title ?: "${state.chapters.size}",
+                                            showChevron = true,
+                                            enabled = true,
+                                            onClick = { page = PortraitMenuPage.Chapters }
+                                        )
+                                    }
                                     PortraitMenuRootItem(
                                         icon = PlayerIcons.Speed,
                                         title = "Playback Speed",
@@ -300,15 +316,6 @@ fun PlayerPortraitMenuSheet(
                                 }
 
                                 PortraitMenuPage.Quality -> {
-                                    PortraitMenuChoiceItem(
-                                        title = "Auto",
-                                        subtitle = "Adaptive stream quality",
-                                        selected = state.selectedVideoTrackId == null,
-                                        onClick = {
-                                            onSelectVideoTrack(null)
-                                            onDismiss()
-                                        }
-                                    )
                                     state.videoTracks.forEach { track ->
                                         PortraitMenuChoiceItem(
                                             title = track.label,
@@ -336,7 +343,7 @@ fun PlayerPortraitMenuSheet(
                                     }
                                 }
 
-                                PortraitMenuPage.Caption -> {
+                                PortraitMenuPage.Subtitles -> {
                                     ImportSubtitleRow(
                                         textPrimary = cs.onSurface,
                                         textSecondary = cs.onSurfaceVariant,
@@ -371,6 +378,21 @@ fun PlayerPortraitMenuSheet(
                                             selected = state.subtitlesEnabled && track.id == state.selectedSubtitleTrackId,
                                             onClick = {
                                                 onSelectSubtitleTrack(track.id)
+                                                onDismiss()
+                                            }
+                                        )
+                                    }
+                                }
+
+                                PortraitMenuPage.Chapters -> {
+                                    state.chapters.forEach { chapter ->
+                                        val isCurrent = state.currentPositionMs in chapter.startMs..chapter.endMs
+                                        PortraitMenuChoiceItem(
+                                            title = chapter.title,
+                                            subtitle = formatDurationMs(chapter.startMs),
+                                            selected = isCurrent,
+                                            onClick = {
+                                                onSelectChapter(chapter)
                                                 onDismiss()
                                             }
                                         )

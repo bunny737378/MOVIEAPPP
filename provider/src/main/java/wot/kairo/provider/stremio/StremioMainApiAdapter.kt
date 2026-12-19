@@ -36,8 +36,8 @@ class StremioMainApiAdapter(
 
     override val supportedTypes: Set<TvType> = buildSet {
         val rawTypes = (addon.manifest.types + addon.manifest.catalogs.map { it.type }).map { it.lowercase() }
-        if ("movie" in rawTypes) add(TvType.Movie)
-        if ("series" in rawTypes) add(TvType.TvSeries)
+        if ("movie" in rawTypes || "trakt" in rawTypes) add(TvType.Movie)
+        if ("series" in rawTypes || "trakt" in rawTypes) add(TvType.TvSeries)
         if ("anime" in rawTypes) add(TvType.Anime)
         if ("tv" in rawTypes || "channel" in rawTypes) add(TvType.Live)
         if (isEmpty()) {
@@ -48,6 +48,8 @@ class StremioMainApiAdapter(
 
     private val catalogSkipCache = ConcurrentHashMap<String, Int>()
     private val previewCache = ConcurrentHashMap<String, StremioMetaPreview>()
+
+    fun previewFor(url: String): StremioMetaPreview? = previewCache[url]
 
     init {
         sourcePlugin = "stremio::${addon.manifestUrl}"
@@ -308,11 +310,12 @@ class StremioMainApiAdapter(
                 actors = actorList.takeIf { it.isNotEmpty() }
             }
         } else {
+            val streamId = meta?.id?.takeIf { it.startsWith("tt", ignoreCase = true) } ?: id
             newMovieLoadResponse(
                 name = title,
                 url = canonicalUrl,
                 type = tvType,
-                dataUrl = id
+                dataUrl = streamId
             ) {
                 this.url = canonicalUrl
                 posterUrl = poster

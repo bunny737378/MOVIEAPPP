@@ -457,6 +457,44 @@ object HlsPlaylistParser {
         }
     }
 
+    suspend fun validateSubtitleUrl(
+        client: OkHttpClient,
+        sub: HlsSubtitleOption,
+        fallbackHeaders: Map<String, String>
+    ): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val mergedHeaders = fallbackHeaders + sub.headers
+            val req = Request.Builder()
+                .url(sub.url.trim())
+                .apply {
+                    mergedHeaders.forEach { (k, v) ->
+                        if (k.isNotBlank() && v.isNotBlank()) header(k, v)
+                    }
+                }
+                .header("Range", "bytes=0-2047")
+                .get()
+                .build()
+
+            client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@use false
+                val contentType = resp.header("Content-Type")?.lowercase(Locale.US).orEmpty()
+                val body = resp.body ?: return@use false
+                val source = body.source()
+                val buf = ByteArray(2048)
+                var readTotal = 0
+                while (readTotal < buf.size) {
+                    val n = source.read(buf, readTotal, buf.size - readTotal)
+                    if (n <= 0) break
+                    readTotal += n
+                }
+                if (readTotal <= 0) return@use false
+                val preview = buf.decodeToString(0, readTotal).removePrefix("\uFEFF").trim()
+                if (preview.isEmpty()) return@use false
+                !looksLikeHtmlDocument(preview, contentType)
+            }
+        }.getOrDefault(false)
+    }
+
     internal fun looksLikeHtmlDocument(text: String, contentType: String = ""): Boolean {
         val sample = text.trimStart().take(600).lowercase(Locale.US)
         if (contentType.contains("text/html") || contentType.contains("application/xhtml")) return true

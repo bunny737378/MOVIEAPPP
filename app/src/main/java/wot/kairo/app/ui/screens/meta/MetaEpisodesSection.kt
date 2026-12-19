@@ -9,10 +9,16 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
@@ -167,6 +173,7 @@ internal fun MetaSeasonsRow(
             val selected = idx == selectedSeasonIndex
             Box(
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
                     .heightIn(min = 36.dp)
                     .clip(RoundedCornerShape(50))
                     .background(if (selected) AppColors.Primary else AppColors.SurfaceCard)
@@ -196,6 +203,7 @@ internal fun MetaRangeChipButton(
 ) {
     Row(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .background(AppColors.SurfaceCard)
             .clickable { onClick() }
@@ -442,7 +450,8 @@ internal fun EpisodeNumberGridRow(
             Box(
                 modifier = Modifier
                     .weight(1f)
-                    .height(48.dp)
+                    .minimumInteractiveComponentSize()
+                    .height(38.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(AppColors.SurfaceCard)
                     .pointerInput(ep.data, canPreview, onDownloadClick != null) {
@@ -589,4 +598,106 @@ internal fun formatRangeLabel(start: Int, end: Int): String {
     val s = if (start < 10) start.toString().padStart(2, '0') else start.toString()
     val e = if (end < 10) end.toString().padStart(2, '0') else end.toString()
     return "$s-$e"
+}
+
+@Composable
+internal fun EpisodeSkeletonList(count: Int = 4) {
+    val transition = rememberInfiniteTransition(label = "episode_skeleton_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "episode_skeleton_alpha"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("meta_episode_skeleton_list")
+    ) {
+        repeat(count) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(138.dp)
+                        .aspectRatio(16f / 9f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(AppColors.SurfaceCard.copy(alpha = pulseAlpha))
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.78f)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AppColors.SurfaceCard.copy(alpha = pulseAlpha))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.45f)
+                            .height(11.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AppColors.SurfaceElevated.copy(alpha = pulseAlpha))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(0.62f)
+                            .height(10.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(AppColors.SurfaceElevated.copy(alpha = pulseAlpha * 0.8f))
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun EpisodeSkeletonGrid(rows: Int = 2) {
+    val transition = rememberInfiniteTransition(label = "episode_grid_skeleton_pulse")
+    val pulseAlpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.78f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 850),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "episode_grid_skeleton_alpha"
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("meta_episode_skeleton_grid"),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        repeat(rows) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                repeat(5) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(38.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(AppColors.SurfaceCard.copy(alpha = pulseAlpha))
+                    )
+                }
+            }
+        }
+    }
 }

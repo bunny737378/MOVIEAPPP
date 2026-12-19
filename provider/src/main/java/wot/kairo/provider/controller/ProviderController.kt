@@ -16,6 +16,7 @@ import com.lagradost.cloudstream3.utils.ExtractorLink
 import com.lagradost.cloudstream3.utils.ExtractorLinkType
 import com.lagradost.cloudstream3.utils.Qualities
 import wot.kairo.provider.data.AddSourceOutcome
+import wot.kairo.provider.data.AniSkipClient
 import wot.kairo.provider.data.CacheBreakdown
 import wot.kairo.provider.data.CacheCategory
 import wot.kairo.provider.data.HomeLoadResult
@@ -30,6 +31,7 @@ import wot.kairo.provider.data.ProviderInfo
 import wot.kairo.provider.data.ProviderSearchGroup
 import wot.kairo.provider.data.RepoInfo
 import wot.kairo.provider.data.SitePluginInfo
+import wot.kairo.provider.data.SkipSegmentInfo
 import wot.kairo.provider.data.StreamServerItem
 import wot.kairo.provider.data.StremioAddonInfo
 import wot.kairo.provider.data.SubtitleTrackItem
@@ -166,6 +168,23 @@ object ProviderController {
     fun clearPlayerTempCaches(context: Context) {
         ExtensionController.clearPlayerTempCaches(context)
     }
+
+    fun autoClearTempCaches(context: Context, maxAgeMs: Long = 1000L * 60L * 60L * 6L): Long =
+        ExtensionController.autoClearTempCaches(context, maxAgeMs)
+
+    suspend fun fetchAniSkipSegments(
+        title: String,
+        episodeNumber: Int,
+        year: Int? = null,
+        metaUrl: String? = null,
+        isAnimeLike: Boolean = true
+    ): List<SkipSegmentInfo> = AniSkipClient.fetchSkipSegments(
+        title = title,
+        episodeNumber = episodeNumber,
+        year = year,
+        metaUrl = metaUrl,
+        isAnimeLike = isAnimeLike
+    )
 
     fun cancelRepoPreload() {
         ExtensionController.cancelRepoPreload()
@@ -820,7 +839,10 @@ object ProviderController {
             sizeBytes = parsedSizeBytes,
             languages = parsedLangs,
             fullTitle = untruncatedTitle,
-            seeders = parsedSeeders
+            seeders = parsedSeeders,
+            infoHash = infoHash,
+            fileIdx = fileIdx,
+            sources = sources
         )
     }
 

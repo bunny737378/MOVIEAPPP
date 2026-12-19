@@ -46,6 +46,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,6 +88,7 @@ import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import wot.kairo.player.model.PlayerChapterEntry
 import wot.kairo.player.model.PlayerEpisodeEntry
 import wot.kairo.player.model.PlayerServerEntry
 import wot.kairo.player.model.PlayerSubtitleCue
@@ -105,8 +107,9 @@ private enum class AdjustSubmenu(val title: String) {
     Root("Adjust"),
     Quality("Quality"),
     Audio("Audio"),
-    Caption("Captions"),
+    Subtitles("Subtitles"),
     AdvanceSync("Advance Sync"),
+    Chapters("Chapters"),
     Speed("Speed")
 }
 
@@ -123,6 +126,7 @@ internal fun PlayerLandscapeAdjustDrawer(
     onSetSubtitleDelay: (Long) -> Unit,
     onImportSubtitle: (Uri) -> Unit,
     onSelectSpeed: (Float) -> Unit,
+    onSelectChapter: (PlayerChapterEntry) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.secondary
@@ -147,7 +151,6 @@ internal fun PlayerLandscapeAdjustDrawer(
         when {
             state.selectedVideoTrackId != null ->
                 state.videoTracks.firstOrNull { it.id == state.selectedVideoTrackId }?.label ?: "Original"
-            hasMultiQuality -> "Auto"
             state.videoTracks.size == 1 -> state.videoTracks.first().label
             !state.activeSource?.qualityLabel.isNullOrBlank() -> state.activeSource!!.qualityLabel
             state.videoHeight > 0 -> "${state.videoHeight}p"
@@ -160,7 +163,7 @@ internal fun PlayerLandscapeAdjustDrawer(
             ?: state.activeSource?.audioTag?.takeIf { it.isNotBlank() }
             ?: "Default"
     }
-    val currentCaptionLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
+    val currentSubtitleLabel = remember(state.subtitlesEnabled, state.selectedSubtitleTrackId, state.subtitleTracks) {
         if (!state.subtitlesEnabled || state.selectedSubtitleTrackId == null) "Off"
         else state.subtitleTracks.firstOrNull { it.id == state.selectedSubtitleTrackId }?.label ?: "On"
     }
@@ -196,7 +199,7 @@ internal fun PlayerLandscapeAdjustDrawer(
                     showBack = submenu != AdjustSubmenu.Root,
                     onBack = {
                         submenu = if (submenu == AdjustSubmenu.AdvanceSync) {
-                            AdjustSubmenu.Caption
+                            AdjustSubmenu.Subtitles
                         } else {
                             AdjustSubmenu.Root
                         }
@@ -208,7 +211,7 @@ internal fun PlayerLandscapeAdjustDrawer(
                     targetState = submenu,
                     transitionSpec = {
                         val isGoingBack = targetState == AdjustSubmenu.Root ||
-                            (initialState == AdjustSubmenu.AdvanceSync && targetState == AdjustSubmenu.Caption)
+                            (initialState == AdjustSubmenu.AdvanceSync && targetState == AdjustSubmenu.Subtitles)
                         (slideInHorizontally(animationSpec = tween(190)) { width ->
                             if (isGoingBack) -width / 3 else width / 3
                         } + fadeIn(tween(160))) togetherWith (slideOutHorizontally(animationSpec = tween(150)) { width ->
@@ -232,7 +235,7 @@ internal fun PlayerLandscapeAdjustDrawer(
                             maxHeight = maxContentHeight,
                             onSelectCue = { cue ->
                                 onSetSubtitleDelay(state.currentPositionMs - cue.startMs)
-                                submenu = AdjustSubmenu.Caption
+                                submenu = AdjustSubmenu.Subtitles
                             }
                         )
                     } else {
@@ -264,12 +267,25 @@ internal fun PlayerLandscapeAdjustDrawer(
                                     )
                                     AdjustRootRow(
                                         icon = PlayerIcons.SubtitlesOn,
-                                        label = "Caption",
-                                        value = currentCaptionLabel,
+                                        label = "Subtitles",
+                                        value = currentSubtitleLabel,
                                         showChevron = true,
                                         enabled = true,
-                                        onClick = { submenu = AdjustSubmenu.Caption }
+                                        onClick = { submenu = AdjustSubmenu.Subtitles }
                                     )
+                                    if (state.chapters.isNotEmpty()) {
+                                        val activeChapter = state.chapters.lastOrNull {
+                                            state.currentPositionMs >= it.startMs
+                                        }
+                                        AdjustRootRow(
+                                            icon = PlayerIcons.Chapters,
+                                            label = "Chapters",
+                                            value = activeChapter?.title ?: "${state.chapters.size}",
+                                            showChevron = true,
+                                            enabled = true,
+                                            onClick = { submenu = AdjustSubmenu.Chapters }
+                                        )
+                                    }
                                     AdjustRootRow(
                                         icon = PlayerIcons.Speed,
                                         label = "Speed",
@@ -287,16 +303,6 @@ internal fun PlayerLandscapeAdjustDrawer(
                                 }
 
                                 AdjustSubmenu.Quality -> {
-                                    AdjustOptionRow(
-                                        title = "Auto",
-                                        subtitle = "Adaptive resolution",
-                                        selected = state.selectedVideoTrackId == null,
-                                        accent = accent,
-                                        onClick = {
-                                            onSelectVideoTrack(null)
-                                            onDismiss()
-                                        }
-                                    )
                                     state.videoTracks.forEach { track ->
                                         AdjustOptionRow(
                                             title = track.label,
@@ -326,7 +332,7 @@ internal fun PlayerLandscapeAdjustDrawer(
                                     }
                                 }
 
-                                AdjustSubmenu.Caption -> {
+                                AdjustSubmenu.Subtitles -> {
                                     SubtitleSyncPanel(
                                         delayMs = state.subtitleDelayMs,
                                         onShiftDelay = onShiftSubtitleDelay,
@@ -363,6 +369,22 @@ internal fun PlayerLandscapeAdjustDrawer(
                                             accent = accent,
                                             onClick = {
                                                 onSelectSubtitleTrack(track.id)
+                                                onDismiss()
+                                            }
+                                        )
+                                    }
+                                }
+
+                                AdjustSubmenu.Chapters -> {
+                                    state.chapters.forEach { chapter ->
+                                        val isCurrent = state.currentPositionMs in chapter.startMs..chapter.endMs
+                                        AdjustOptionRow(
+                                            title = chapter.title,
+                                            subtitle = formatDurationMs(chapter.startMs),
+                                            selected = isCurrent,
+                                            accent = accent,
+                                            onClick = {
+                                                onSelectChapter(chapter)
                                                 onDismiss()
                                             }
                                         )
@@ -456,6 +478,7 @@ internal fun PlayerLandscapeEpisodesDrawer(
                             val isActive = sNum == selectedSeason
                             Box(
                                 modifier = Modifier
+                                    .minimumInteractiveComponentSize()
                                     .clip(RoundedCornerShape(10.dp))
                                     .background(
                                         if (isActive) Color.White
@@ -1104,6 +1127,7 @@ internal fun PlayerLandscapeServersDrawer(
                                 val selected = audioFilter.equals(key, ignoreCase = true)
                                 Box(
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(50))
                                         .background(
                                             if (selected) Color.White else Color.White.copy(alpha = 0.14f)
@@ -1127,7 +1151,7 @@ internal fun PlayerLandscapeServersDrawer(
 
                     IconButton(
                         onClick = onDismiss,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = PlayerIcons.Close,
@@ -1158,7 +1182,7 @@ private fun DrawerHeader(
         if (showBack) {
             IconButton(
                 onClick = onBack,
-                modifier = Modifier.size(40.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = PlayerIcons.ChevronBack,
@@ -1179,7 +1203,7 @@ private fun DrawerHeader(
         )
         IconButton(
             onClick = onClose,
-            modifier = Modifier.size(40.dp)
+            modifier = Modifier.size(48.dp)
         ) {
             Icon(
                 imageVector = PlayerIcons.Close,
@@ -1534,6 +1558,7 @@ internal fun AdvanceSyncSubPage(
                     contentDescription = "Clear search",
                     tint = textSecondary,
                     modifier = Modifier
+                        .minimumInteractiveComponentSize()
                         .size(16.dp)
                         .clickable { query = "" }
                 )
@@ -1632,6 +1657,7 @@ private fun SyncControlChip(
 ) {
     Box(
         modifier = modifier
+            .minimumInteractiveComponentSize()
             .clip(RoundedCornerShape(8.dp))
             .background(if (active) accent.copy(alpha = 0.22f) else textPrimary.copy(alpha = 0.09f))
             .clickable { onClick() }

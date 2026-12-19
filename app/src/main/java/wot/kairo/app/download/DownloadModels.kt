@@ -76,8 +76,14 @@ data class DownloadItem(
     val durationMs: Long = 0L,
     val mediaType: String? = null,
     val apiKey: String = "",
-    val apiName: String = ""
+    val apiName: String = "",
+    val localPosterPath: String? = null
 ) {
+    fun resolvedPosterModel(): String? {
+        val local = localPosterPath?.takeIf { it.isNotBlank() && File(it).let { f -> f.exists() && f.length() > 32L } }
+        return local ?: posterUrl ?: seriesPosterUrl
+    }
+
     fun toPlaybackSource(): PlaybackSource {
         val mediaFile = File(localMediaPath)
         val fileUri = Uri.fromFile(mediaFile).toString()
@@ -102,6 +108,10 @@ data class DownloadItem(
                 mimeType = sub.mimeType
             )
         }
+        val isProgressive = status != DownloadStatus.COMPLETED &&
+            localMediaPath.isNotBlank() &&
+            mediaFile.exists() &&
+            mediaFile.length() > 0L
         return PlaybackSource(
             id = "offline::$id",
             title = seriesTitle?.takeIf { it.isNotBlank() } ?: title,
@@ -110,7 +120,7 @@ data class DownloadItem(
             mimeType = resolvedMime,
             qualityLabel = qualityLabel,
             audioTag = audioLabel,
-            typeBadge = "OFFLINE",
+            typeBadge = if (isProgressive) "DOWNLOADING" else "OFFLINE",
             externalSubtitles = extSubs,
             isLocalFile = true,
             mediaType = mediaType

@@ -13,12 +13,16 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,7 +38,6 @@ import wot.kairo.app.data.AppPrefsStore
 import wot.kairo.app.data.AppThemePreset
 import wot.kairo.app.data.AppThemeStore
 import wot.kairo.app.data.BlurSettingsStore
-import wot.kairo.app.data.DeviceCapabilityHelper
 import wot.kairo.app.data.SubtitlePrefsStore
 import wot.kairo.app.data.WatchlistStore
 import wot.kairo.app.ui.components.AppIcons
@@ -43,12 +46,6 @@ import wot.kairo.app.ui.components.GridDisplayMode
 import wot.kairo.app.ui.theme.AppColors
 import wot.kairo.app.ui.theme.resolvePaletteForPreset
 import wot.kairo.provider.controller.ProviderController
-import wot.kairo.provider.data.CacheBreakdown
-import wot.kairo.provider.data.CacheCategory
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class SettingsSubPage {
@@ -80,24 +77,38 @@ private val BadgeSapphire = Color(0xFF2B6CB0)
 private val BadgeTeal = Color(0xFF1F7A6B)
 private val BadgeOchre = Color(0xFF8E6723)
 
+private fun qualityDisplayLabel(height: Int): String = when (height) {
+    0 -> "All (Highest Available)"
+    2160 -> "4K (2160p)"
+    else -> "${height}p"
+}
+
+private fun qualityDescriptionLabel(height: Int): String = when (height) {
+    0 -> "Select highest available source resolution"
+    2160 -> "Prefer Ultra HD 2160p streams when available"
+    1440 -> "Prefer Quad HD 1440p streams when available"
+    else -> "Prefer ${height}p streams when available"
+}
+
 @Composable
 fun SettingsScreen(
+    onBack: () -> Unit = {},
     isTabActiveTop: Boolean = true,
     onOpenBlurSettings: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val systemDark = isSystemInDarkTheme()
     val recentSearches by WatchlistStore.recentSearches.collectAsState()
     val recentViewed by WatchlistStore.recentlyViewed.collectAsState()
+    val recentPlaybacks by WatchlistStore.recentPlaybacks.collectAsState()
     val blurRadius by BlurSettingsStore.blurRadius.collectAsState()
     val activeThemePreset by AppThemeStore.themePreset.collectAsState()
     val subtitleStyle by SubtitlePrefsStore.subtitleStyle.collectAsState()
-    val pipEnabled by AppPrefsStore.pipEnabled.collectAsState()
     val defaultQualityHeight by AppPrefsStore.defaultQualityHeight.collectAsState()
     val preferredAudioLanguage by AppPrefsStore.preferredAudioLanguage.collectAsState()
+    val preferredSecondaryAudioLanguage by AppPrefsStore.preferredSecondaryAudioLanguage.collectAsState()
+    val preferredSubtitleLanguage by AppPrefsStore.preferredSubtitleLanguage.collectAsState()
     val defaultGridStyle by AppPrefsStore.defaultGridStyle.collectAsState()
-    val deviceCapabilities by DeviceCapabilityHelper.capabilities.collectAsState()
 
     val prefs = remember { PreferenceManager.getDefaultSharedPreferences(context) }
     val dnsKey = ProviderController.DNS_PREF_KEY
@@ -107,9 +118,9 @@ fun SettingsScreen(
     var showThemeDialog by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAudioLangDialog by remember { mutableStateOf(false) }
+    var showSecondaryAudioLangDialog by remember { mutableStateOf(false) }
+    var showSubtitleLangDialog by remember { mutableStateOf(false) }
     var showGridStyleDialog by remember { mutableStateOf(false) }
-    var cacheBreakdown by remember { mutableStateOf(CacheBreakdown()) }
-    var isClearingCache by remember { mutableStateOf(false) }
 
     val gridStyleLabel: (GridDisplayMode) -> String = { mode ->
         when (mode) {
@@ -118,43 +129,12 @@ fun SettingsScreen(
             GridDisplayMode.LIST_ROW -> "Compact List"
         }
     }
-    val activeQualityLabel = remember(defaultQualityHeight, deviceCapabilities) {
-        if (defaultQualityHeight == 0) {
-            "Auto (Device Max: ${DeviceCapabilityHelper.qualityLabelForHeight(deviceCapabilities.recommendedMaxHeightPx)})"
-        } else {
-            DeviceCapabilityHelper.qualityLabelForHeight(defaultQualityHeight)
-        }
+    val activeQualityLabel = remember(defaultQualityHeight) {
+        qualityDisplayLabel(defaultQualityHeight)
     }
 
     BackHandler(enabled = isTabActiveTop && subPage != SettingsSubPage.Root) {
         subPage = SettingsSubPage.Root
-    }
-
-    fun refreshCacheStats() {
-        scope.launch {
-            cacheBreakdown = withContext(Dispatchers.IO) {
-                ProviderController.getCacheBreakdown(context)
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        refreshCacheStats()
-    }
-
-    fun clearCategory(category: CacheCategory, label: String) {
-        if (isClearingCache) return
-        scope.launch {
-            isClearingCache = true
-            val freed = withContext(Dispatchers.IO) {
-                ProviderController.clearCacheCategory(context, category)
-            }
-            cacheBreakdown = withContext(Dispatchers.IO) {
-                ProviderController.getCacheBreakdown(context)
-            }
-            isClearingCache = false
-            AppToastManager.showSuccess("Cleared $label (${formatBytes(freed)})")
-        }
     }
 
     val currentDnsLabel = remember(selectedDns) {
@@ -186,46 +166,52 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 12.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            IconButton(
+                                onClick = onBack,
+                                modifier = Modifier.testTag("settings_root_back_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(CircleShape)
+                                        .background(AppColors.SurfaceCard),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = AppIcons.ChevronBack,
+                                        contentDescription = "Back",
+                                        tint = AppColors.Primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = "Settings",
                                 color = AppColors.TextPrimary,
-                                fontSize = 25.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = (-0.4).sp
+                                fontSize = 24.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = (-0.3).sp
                             )
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(AppColors.SurfaceCard)
-                                    .padding(horizontal = 12.dp, vertical = 5.dp)
-                            ) {
-                                Text(
-                                    text = "${formatBytes(cacheBreakdown.totalBytes)} cached",
-                                    color = AppColors.TextSecondary,
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
                         }
 
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
-                            verticalArrangement = Arrangement.spacedBy(22.dp)
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 116.dp),
+                            verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
                             item(key = "group_interface") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(title = "INTERFACE")
+                                    SettingsSectionHeader(title = "INTERFACE & APPEARANCE")
                                     ExpressiveSettingsRow(
                                         icon = AppIcons.Appearance,
                                         badgeShape = ExpressiveBadgeShape.Pebble,
                                         badgeColor = BadgeBronze,
                                         title = "Appearance",
-                                        subtitle = "Theme, glass blur, and ${gridStyleLabel(defaultGridStyle).lowercase()} grid",
+                                        subtitle = "${activeThemePreset.label}, blur (${blurRadius.roundToInt()} dp), and ${gridStyleLabel(defaultGridStyle).lowercase()}",
                                         shape = connectedGroupShape(0, 1),
                                         trailingIcon = AppIcons.ChevronRight,
                                         modifier = Modifier.testTag("settings_root_appearance_row"),
@@ -236,13 +222,13 @@ fun SettingsScreen(
 
                             item(key = "group_playback") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(title = "PLAYBACK")
+                                    SettingsSectionHeader(title = "PLAYER & CONTENT")
                                     ExpressiveSettingsRow(
                                         icon = AppIcons.Play,
                                         badgeShape = ExpressiveBadgeShape.Scallop,
                                         badgeColor = BadgeCobalt,
                                         title = "Player and audio",
-                                        subtitle = "${if (pipEnabled) "PiP On" else "PiP Off"} • $preferredAudioLanguage • Subtitles",
+                                        subtitle = "$activeQualityLabel • Audio: $preferredAudioLanguage • Sub: $preferredSubtitleLanguage",
                                         shape = connectedGroupShape(0, 1),
                                         trailingIcon = AppIcons.ChevronRight,
                                         modifier = Modifier.testTag("settings_root_playback_row"),
@@ -253,7 +239,7 @@ fun SettingsScreen(
 
                             item(key = "group_internet") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(title = "INTERNET")
+                                    SettingsSectionHeader(title = "NETWORK & SERVICES")
                                     ExpressiveSettingsRow(
                                         icon = AppIcons.Dns,
                                         badgeShape = ExpressiveBadgeShape.Pebble,
@@ -270,13 +256,13 @@ fun SettingsScreen(
 
                             item(key = "group_storage") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(title = "STORAGE")
+                                    SettingsSectionHeader(title = "STORAGE & HISTORY")
                                     ExpressiveSettingsRow(
                                         icon = AppIcons.Storage,
                                         badgeShape = ExpressiveBadgeShape.Clover,
                                         badgeColor = BadgeEmerald,
                                         title = "Storage",
-                                        subtitle = "${formatBytes(cacheBreakdown.totalBytes)} cached · cache and watch history",
+                                        subtitle = "Automatic cache cleanup, search, and watch history",
                                         shape = connectedGroupShape(0, 1),
                                         trailingIcon = AppIcons.ChevronRight,
                                         modifier = Modifier.testTag("settings_root_storage_row"),
@@ -361,28 +347,12 @@ fun SettingsScreen(
                                     SettingsSectionHeader(title = "PLAYBACK DEFAULTS")
                                     Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
                                         ExpressiveSettingsRow(
-                                            icon = AppIcons.Play,
-                                            badgeShape = ExpressiveBadgeShape.Clover,
-                                            badgeColor = BadgeSapphire,
-                                            title = "Picture-in-Picture",
-                                            subtitle = if (pipEnabled) {
-                                                "Auto-enter floating 16:9 window when leaving active video"
-                                            } else {
-                                                "Off — pause playback when switching apps"
-                                            },
-                                            shape = connectedGroupShape(0, 3),
-                                            trailingIcon = null,
-                                            trailingPill = if (pipEnabled) "On" else "Off",
-                                            modifier = Modifier.testTag("settings_pip_row"),
-                                            onClick = { AppPrefsStore.setPipEnabled(!pipEnabled) }
-                                        )
-                                        ExpressiveSettingsRow(
                                             icon = AppIcons.Tune,
                                             badgeShape = ExpressiveBadgeShape.Scallop,
                                             badgeColor = BadgeCobalt,
                                             title = "Default Video Quality",
-                                            subtitle = "$activeQualityLabel · ${deviceCapabilities.codecSummary}",
-                                            shape = connectedGroupShape(1, 3),
+                                            subtitle = "$activeQualityLabel • No device resolution cap",
+                                            shape = connectedGroupShape(0, 4),
                                             trailingIcon = AppIcons.ChevronDown,
                                             modifier = Modifier.testTag("settings_quality_row"),
                                             onClick = { showQualityDialog = true }
@@ -393,10 +363,36 @@ fun SettingsScreen(
                                             badgeColor = BadgePlum,
                                             title = "Preferred Audio Language",
                                             subtitle = preferredAudioLanguage,
-                                            shape = connectedGroupShape(2, 3),
+                                            shape = connectedGroupShape(1, 4),
                                             trailingIcon = AppIcons.ChevronDown,
                                             modifier = Modifier.testTag("settings_audio_lang_row"),
                                             onClick = { showAudioLangDialog = true }
+                                        )
+                                        ExpressiveSettingsRow(
+                                            icon = AppIcons.Mic,
+                                            badgeShape = ExpressiveBadgeShape.Clover,
+                                            badgeColor = BadgeTeal,
+                                            title = "Secondary Audio Language",
+                                            subtitle = if (preferredSecondaryAudioLanguage == "None") {
+                                                "Fallback when preferred audio is unavailable"
+                                            } else {
+                                                preferredSecondaryAudioLanguage
+                                            },
+                                            shape = connectedGroupShape(2, 4),
+                                            trailingIcon = AppIcons.ChevronDown,
+                                            modifier = Modifier.testTag("settings_secondary_audio_lang_row"),
+                                            onClick = { showSecondaryAudioLangDialog = true }
+                                        )
+                                        ExpressiveSettingsRow(
+                                            icon = AppIcons.ClosedCaption,
+                                            badgeShape = ExpressiveBadgeShape.SoftDiamond,
+                                            badgeColor = BadgeBronze,
+                                            title = "Preferred Subtitle Language",
+                                            subtitle = preferredSubtitleLanguage,
+                                            shape = connectedGroupShape(3, 4),
+                                            trailingIcon = AppIcons.ChevronDown,
+                                            modifier = Modifier.testTag("settings_subtitle_lang_row"),
+                                            onClick = { showSubtitleLangDialog = true }
                                         )
                                     }
                                 }
@@ -413,6 +409,7 @@ fun SettingsScreen(
                                                 fontSize = 11.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 modifier = Modifier
+                                                    .minimumInteractiveComponentSize()
                                                     .clip(RoundedCornerShape(50))
                                                     .background(AppColors.SurfaceCard)
                                                     .clickable {
@@ -472,65 +469,22 @@ fun SettingsScreen(
                             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 116.dp),
                             verticalArrangement = Arrangement.spacedBy(20.dp)
                         ) {
-                            item(key = "storage_cache_group") {
+                            item(key = "storage_auto_cleanup_group") {
                                 Column(modifier = Modifier.fillMaxWidth()) {
-                                    SettingsSectionHeader(
-                                        title = "CACHE BREAKDOWN",
-                                        trailingAction = {
-                                            Text(
-                                                text = "Clear All (${formatBytes(cacheBreakdown.totalBytes)})",
-                                                color = if (cacheBreakdown.totalBytes > 0L) AppColors.Primary else AppColors.TextMuted,
-                                                fontSize = 11.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(50))
-                                                    .background(AppColors.SurfaceCard)
-                                                    .clickable(enabled = cacheBreakdown.totalBytes > 0L && !isClearingCache) {
-                                                        clearCategory(CacheCategory.All, "all cache")
-                                                    }
-                                                    .padding(horizontal = 10.dp, vertical = 4.dp)
-                                                    .testTag("settings_clear_all_cache_button")
-                                            )
-                                        }
+                                    SettingsSectionHeader(title = "AUTOMATIC MAINTENANCE")
+                                    ExpressiveSettingsRow(
+                                        icon = AppIcons.Storage,
+                                        badgeShape = ExpressiveBadgeShape.Clover,
+                                        badgeColor = BadgeEmerald,
+                                        title = "Automatic Cache Cleanup",
+                                        subtitle = "Temp stream & HTTP caches auto-clean after 6h and on exit",
+                                        shape = connectedGroupShape(0, 1),
+                                        trailingIcon = null,
+                                        trailingPill = "Active",
+                                        enabled = false,
+                                        modifier = Modifier.testTag("settings_auto_cache_info_row"),
+                                        onClick = {}
                                     )
-                                    val cacheRows = listOf(
-                                        Triple("HTTP & API Responses", cacheBreakdown.httpCacheBytes, CacheCategory.HttpNetwork to AppIcons.Dns),
-                                        Triple("Posters & Banner Images", cacheBreakdown.imageCacheBytes, CacheCategory.Images to AppIcons.Movie),
-                                        Triple("Provider Icons", cacheBreakdown.providerIconsBytes, CacheCategory.ProviderIcons to AppIcons.Extension),
-                                        Triple("Repository Catalogs", cacheBreakdown.repoCatalogBytes, CacheCategory.RepositoryLists to AppIcons.FolderOpen),
-                                        Triple("WebView Cookies & Cache", cacheBreakdown.webCookiesBytes, CacheCategory.WebCookies to AppIcons.Storage)
-                                    )
-                                    val shapes = listOf(
-                                        ExpressiveBadgeShape.Pebble,
-                                        ExpressiveBadgeShape.Clover,
-                                        ExpressiveBadgeShape.Scallop,
-                                        ExpressiveBadgeShape.SoftDiamond,
-                                        ExpressiveBadgeShape.Clover
-                                    )
-                                    val colors = listOf(
-                                        BadgeTeal,
-                                        BadgeCobalt,
-                                        BadgePlum,
-                                        BadgeOchre,
-                                        BadgeEmerald
-                                    )
-                                    Column(verticalArrangement = Arrangement.spacedBy(2.5.dp)) {
-                                        cacheRows.forEachIndexed { idx, (label, bytes, pair) ->
-                                            val (cat, icon) = pair
-                                            ExpressiveSettingsRow(
-                                                icon = icon,
-                                                badgeShape = shapes[idx],
-                                                badgeColor = colors[idx],
-                                                title = label,
-                                                subtitle = formatBytes(bytes),
-                                                shape = connectedGroupShape(idx, cacheRows.size),
-                                                trailingIcon = null,
-                                                trailingPill = if (bytes > 0L) "Clear" else "Empty",
-                                                enabled = bytes > 0L && !isClearingCache,
-                                                onClick = { clearCategory(cat, label) }
-                                            )
-                                        }
-                                    }
                                 }
                             }
 
@@ -544,7 +498,7 @@ fun SettingsScreen(
                                             badgeColor = BadgeBronze,
                                             title = "Clear Search History",
                                             subtitle = "${recentSearches.size} saved query(s)",
-                                            shape = connectedGroupShape(0, 2),
+                                            shape = connectedGroupShape(0, 3),
                                             trailingIcon = null,
                                             trailingPill = if (recentSearches.isNotEmpty()) "Clear" else "Empty",
                                             enabled = recentSearches.isNotEmpty(),
@@ -560,7 +514,7 @@ fun SettingsScreen(
                                             badgeColor = BadgeSapphire,
                                             title = "Clear Recently Viewed",
                                             subtitle = "${recentViewed.size} title(s) in history",
-                                            shape = connectedGroupShape(1, 2),
+                                            shape = connectedGroupShape(1, 3),
                                             trailingIcon = null,
                                             trailingPill = if (recentViewed.isNotEmpty()) "Clear" else "Empty",
                                             enabled = recentViewed.isNotEmpty(),
@@ -568,6 +522,22 @@ fun SettingsScreen(
                                             onClick = {
                                                 WatchlistStore.clearRecentlyViewed()
                                                 AppToastManager.showSuccess("Recently viewed cleared")
+                                            }
+                                        )
+                                        ExpressiveSettingsRow(
+                                            icon = AppIcons.Play,
+                                            badgeShape = ExpressiveBadgeShape.Pebble,
+                                            badgeColor = BadgePlum,
+                                            title = "Clear Recent Playbacks",
+                                            subtitle = "${recentPlaybacks.size} playback(s) in Me tab",
+                                            shape = connectedGroupShape(2, 3),
+                                            trailingIcon = null,
+                                            trailingPill = if (recentPlaybacks.isNotEmpty()) "Clear" else "Empty",
+                                            enabled = recentPlaybacks.isNotEmpty(),
+                                            modifier = Modifier.testTag("settings_clear_playbacks_row"),
+                                            onClick = {
+                                                WatchlistStore.clearRecentPlaybacks()
+                                                AppToastManager.showSuccess("Recent playbacks cleared")
                                             }
                                         )
                                     }
@@ -597,6 +567,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
@@ -666,12 +637,16 @@ fun SettingsScreen(
             shape = RoundedCornerShape(8.dp),
             title = { Text("DNS over HTTPS", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
                     DNS_OPTIONS.forEach { option ->
                         val isSelected = option.id == selectedDns
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
@@ -717,9 +692,6 @@ fun SettingsScreen(
     }
 
     if (showQualityDialog) {
-        val qualityOptions = remember(deviceCapabilities) {
-            listOf(0) + (deviceCapabilities.supportedQualities + listOf(1080, 720, 480)).distinct().sortedDescending()
-        }
         AlertDialog(
             onDismissRequest = { showQualityDialog = false },
             containerColor = AppColors.SurfaceElevated,
@@ -727,22 +699,16 @@ fun SettingsScreen(
             shape = RoundedCornerShape(8.dp),
             title = { Text("Default Video Quality", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    qualityOptions.forEach { height ->
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    AppPrefsStore.QUALITY_HEIGHT_OPTIONS.forEach { height ->
                         val isSelected = defaultQualityHeight == height
-                        val label = if (height == 0) {
-                            "Auto (Device Max: ${DeviceCapabilityHelper.qualityLabelForHeight(deviceCapabilities.recommendedMaxHeightPx)})"
-                        } else {
-                            DeviceCapabilityHelper.qualityLabelForHeight(height)
-                        }
-                        val sub = when {
-                            height == 0 -> deviceCapabilities.codecSummary
-                            height <= deviceCapabilities.recommendedMaxHeightPx -> "Supported natively by display & codec"
-                            else -> "Above device display ceiling (${deviceCapabilities.recommendedMaxHeightPx}p)"
-                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
@@ -758,12 +724,16 @@ fun SettingsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = label,
+                                    text = qualityDisplayLabel(height),
                                     color = AppColors.TextPrimary,
                                     fontSize = 14.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                                 )
-                                Text(sub, color = AppColors.TextMuted, fontSize = 11.sp)
+                                Text(
+                                    text = qualityDescriptionLabel(height),
+                                    color = AppColors.TextMuted,
+                                    fontSize = 11.sp
+                                )
                             }
                             if (isSelected) {
                                 Icon(
@@ -786,56 +756,44 @@ fun SettingsScreen(
     }
 
     if (showAudioLangDialog) {
-        AlertDialog(
-            onDismissRequest = { showAudioLangDialog = false },
-            containerColor = AppColors.SurfaceElevated,
-            titleContentColor = AppColors.TextPrimary,
-            shape = RoundedCornerShape(8.dp),
-            title = { Text("Preferred Audio Language", fontWeight = FontWeight.Bold, fontSize = 18.sp) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    AppPrefsStore.AUDIO_LANGUAGE_OPTIONS.forEach { lang ->
-                        val isSelected = preferredAudioLanguage.equals(lang, ignoreCase = true)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(6.dp))
-                                .background(
-                                    if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
-                                    else Color.Transparent
-                                )
-                                .clickable {
-                                    AppPrefsStore.setPreferredAudioLanguage(lang)
-                                    showAudioLangDialog = false
-                                }
-                                .padding(horizontal = 10.dp, vertical = 10.dp)
-                                .testTag("settings_audio_opt_${lang.lowercase()}"),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = lang,
-                                color = AppColors.TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = AppIcons.Check,
-                                    contentDescription = "Selected",
-                                    tint = AppColors.Accent,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            }
-                        }
-                    }
-                }
+        LanguagePickerDialog(
+            title = "Preferred Audio Language",
+            options = AppPrefsStore.AUDIO_LANGUAGE_OPTIONS,
+            selectedOption = preferredAudioLanguage,
+            testTagPrefix = "settings_audio_opt_",
+            onSelect = {
+                AppPrefsStore.setPreferredAudioLanguage(it)
+                showAudioLangDialog = false
             },
-            confirmButton = {
-                TextButton(onClick = { showAudioLangDialog = false }) {
-                    Text("Close", color = AppColors.Primary)
-                }
-            }
+            onDismiss = { showAudioLangDialog = false }
+        )
+    }
+
+    if (showSecondaryAudioLangDialog) {
+        LanguagePickerDialog(
+            title = "Secondary Audio Language",
+            options = AppPrefsStore.SECONDARY_AUDIO_LANGUAGE_OPTIONS,
+            selectedOption = preferredSecondaryAudioLanguage,
+            testTagPrefix = "settings_sec_audio_opt_",
+            onSelect = {
+                AppPrefsStore.setPreferredSecondaryAudioLanguage(it)
+                showSecondaryAudioLangDialog = false
+            },
+            onDismiss = { showSecondaryAudioLangDialog = false }
+        )
+    }
+
+    if (showSubtitleLangDialog) {
+        LanguagePickerDialog(
+            title = "Preferred Subtitle Language",
+            options = AppPrefsStore.SUBTITLE_LANGUAGE_OPTIONS,
+            selectedOption = preferredSubtitleLanguage,
+            testTagPrefix = "settings_sub_lang_opt_",
+            onSelect = {
+                AppPrefsStore.setPreferredSubtitleLanguage(it)
+                showSubtitleLangDialog = false
+            },
+            onDismiss = { showSubtitleLangDialog = false }
         )
     }
 
@@ -858,6 +816,7 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .heightIn(min = 48.dp)
                                 .clip(RoundedCornerShape(6.dp))
                                 .background(
                                     if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
@@ -901,11 +860,65 @@ fun SettingsScreen(
     }
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 KB"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb.coerceAtLeast(1.0))
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
-    return String.format(Locale.US, "%.2f GB", mb / 1024.0)
+@Composable
+private fun LanguagePickerDialog(
+    title: String,
+    options: List<String>,
+    selectedOption: String,
+    testTagPrefix: String,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = AppColors.SurfaceElevated,
+        titleContentColor = AppColors.TextPrimary,
+        shape = RoundedCornerShape(8.dp),
+        title = { Text(title, fontWeight = FontWeight.Bold, fontSize = 18.sp) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                options.forEach { lang ->
+                    val isSelected = selectedOption.equals(lang, ignoreCase = true)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(
+                                if (isSelected) AppColors.Accent.copy(alpha = 0.14f)
+                                else Color.Transparent
+                            )
+                            .clickable { onSelect(lang) }
+                            .padding(horizontal = 10.dp, vertical = 10.dp)
+                            .testTag("$testTagPrefix${lang.lowercase()}"),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = lang,
+                            color = AppColors.TextPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (isSelected) {
+                            Icon(
+                                imageVector = AppIcons.Check,
+                                contentDescription = "Selected",
+                                tint = AppColors.Accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Close", color = AppColors.Primary)
+            }
+        }
+    )
 }

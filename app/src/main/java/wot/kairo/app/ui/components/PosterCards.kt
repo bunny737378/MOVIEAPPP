@@ -680,17 +680,25 @@ fun NotchedEpisodeThumbnail(
 
                 val clampedProgress = progressFraction.coerceIn(0f, 1f)
                 if (clampedProgress > 0.01f) {
+                    val hasBottomNotch = episodeNumber != null || hasSub || hasDub
+                    val notchW = with(density) { bottomStartNotchSize.width.toDp() }
+                    val startPad = if (hasBottomNotch && notchW > 0.dp) notchW + (4f * badgeScale).dp else (7f * badgeScale).dp
+                    val endPad = (7f * badgeScale).dp
+                    val bottomPad = (5f * badgeScale).dp
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .fillMaxWidth()
-                            .height((3.5f * badgeScale).dp)
+                            .padding(start = startPad, end = endPad, bottom = bottomPad)
+                            .height((3f * badgeScale).dp)
+                            .clip(RoundedCornerShape(50))
                             .background(Color.Black.copy(alpha = 0.55f))
                     ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
                                 .fillMaxWidth(clampedProgress)
+                                .clip(RoundedCornerShape(50))
                                 .background(AppColors.Accent)
                         )
                     }

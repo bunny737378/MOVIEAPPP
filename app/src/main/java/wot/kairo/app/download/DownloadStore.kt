@@ -97,9 +97,12 @@ object DownloadStore {
             writeToDisk(current)
         }
         runCatching {
+            val rootDir = getDownloadsRootDir(context)
             val dir = if (!targetDirPath.isNullOrBlank()) File(targetDirPath)
-            else File(getDownloadsRootDir(context), id)
-            if (dir.exists()) dir.deleteRecursively()
+            else File(rootDir, id)
+            if (dir.exists() && dir.canonicalPath != rootDir.canonicalPath) {
+                dir.deleteRecursively()
+            }
         }
     }
 
